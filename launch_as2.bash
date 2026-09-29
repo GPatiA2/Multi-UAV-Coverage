@@ -7,6 +7,10 @@ usage() {
     echo "      -n: select drones namespace to launch, values are comma separated. By default, it will get all drones from world description file"
     echo "      -r: use real hardware tmuxinator config (aerostack2_real.yaml). Default: simulation (aerostack2.yaml)"
     echo "      -g: launch using gnome-terminal instead of tmux. Default not set"
+    echo "      -k: kb_monitor config file (KB event handler wiring). Default: config/kb_monitor_config_colaware.json"
+    echo "          (use config/kb_monitor_config_rowaware.json for the row-aware variant or config/kb_monitor_config.json for unconstrained)"
+    echo "      -b: behavior config file for AuctionBehavior plugin selection. Default: config/config.yaml"
+    echo "          (use config/config_cbba.yaml to activate the CBBA auction plugin)"
 }
 
 # Initialize variables with default values
@@ -15,9 +19,11 @@ simulation_config="config/world.yaml"
 drones_namespace_comma=""
 use_gnome="false"
 tmuxinator_config="tmuxinator/aerostack2.yaml"
+kb_monitor_config="config/kb_monitor_config_reauction_colaware.json"
+behavior_config_file="config/config.yaml"
 
 # Arg parser
-while getopts "cw:n:rg" opt; do
+while getopts "cw:n:rgk:b:" opt; do
   case ${opt} in
     c )
       motion_controller_plugin="${OPTARG}"
@@ -33,6 +39,12 @@ while getopts "cw:n:rg" opt; do
       ;;
     g )
       use_gnome="true"
+      ;;
+    k )
+      kb_monitor_config="${OPTARG}"
+      ;;
+    b )
+      behavior_config_file="${OPTARG}"
       ;;
     \? )
       echo "Invalid option: -$OPTARG" >&2
@@ -90,6 +102,8 @@ for namespace in ${drone_namespaces[@]}; do
     simulation_config_file=${simulation_config} \
     motion_controller_plugin=${motion_controller_plugin} \
     base_launch=${base_launch} \
+    kb_monitor_config=${kb_monitor_config} \
+    behavior_config_file=${behavior_config_file} \
     ${tmuxinator_end}"
 
   sleep 0.1 # Wait for tmuxinator to finish

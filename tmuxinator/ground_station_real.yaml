@@ -1,10 +1,12 @@
 <%
 # Input parameters
-drone_namespace = @settings["drone_namespace"]
-keyboard_teleop = @settings["keyboard_teleop"] == "true"
-rviz            = @settings["rviz"] == "false"
-rosbag          = @settings["rosbag"] == "true"
-mocap4ros2      = @settings["mocap4ros2"] == "true"
+drone_namespace  = @settings["drone_namespace"]
+keyboard_teleop  = @settings["keyboard_teleop"] == "true"
+rviz             = @settings["rviz"] == "true"
+rosbag           = @settings["rosbag"] == "true"
+mocap4ros2       = @settings["mocap4ros2"] == "true"
+camera_overlay   = @settings["camera_overlay"] == "true"
+rviz_config      = @settings["rviz_config"] || "config_ground_station/rviz2_config.rviz"
 %>
 
 name: ground_station
@@ -33,12 +35,24 @@ windows:
       <%- if rviz %>
         - ros2 launch as2_visualization swarm_viz.launch.py
             namespace_list:=<%= drone_namespace %>
-            rviz_config:=config_ground_station/rviz2_config.rviz
+            rviz_config:=<%= rviz_config %>
             drone_model:=quadrotor_base
       <%- end %>
       <%- if rosbag %>
         - ./rosbag/record_rosbag.bash <%= drone_namespace %>
       <%- end %>
+  <%- if camera_overlay %>
+  # Camera AR overlay - includes the gimbal TF chain missing from real-hardware bags
+  - camera_overlay:
+      layout: tiled
+      panes:
+    <%- drone_namespace.split(',').each do |drone| %>
+        - python3 utils/fake_camera_pub.py --namespace <%= drone %> --complete-tf-chain --use-sim-time
+        - ros2 launch ./launch/camera_overlay.launch.py namespace:=<%= drone %> use_sim_time:=true
+    <%- end %>
+        - python3 utils/rotated_panels_pub.py --use-sim-time
+  <%- end %>
+
   - mocap:
       <%- if mocap4ros2 %>
         - ros2 launch mocap4r2_optitrack_driver optitrack2.launch.py

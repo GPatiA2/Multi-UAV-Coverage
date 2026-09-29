@@ -4,10 +4,41 @@ Please refer to https://aerostack2.github.io/_02_examples/multirotor_simulator/p
 
 ## Installation
 
-To install this project, clone the repository:
+### 1. Aerostack2
+
+This project requires Aerostack2. Build it from the CVAR-UPM fork, which includes the patches this project depends on:
 
 ```bash
-git clone https://github.com/aerostack2/project_as2_multirotor_simulator.git
+git clone https://github.com/GPatiA2/aerostack2.git
+```
+
+Follow the build/install instructions in that repository before continuing (it requires a working ROS2 installation).
+
+### 2. tmuxinator
+
+The launch scripts (`launch_as2.bash`, `launch_ground_station.bash`) drive Aerostack2's per-node tmux sessions through [tmuxinator](https://github.com/tmuxinator/tmuxinator), a Ruby gem:
+
+```bash
+sudo apt install tmux ruby ruby-dev
+gem install tmuxinator
+```
+
+### 3. Python dependencies
+
+Install the Python packages used by the mission scripts, plotting/analysis tools, and the experiment TUI:
+
+```bash
+pip3 install textual jinja2 matplotlib numpy scipy utm pyyaml
+```
+
+`textual` powers the experiment TUI (`tui_experiments.py`); `jinja2`, `matplotlib`, `numpy`, `scipy`, and `utm` are used by the mission generation, plotting, and metrics scripts; `pyyaml` is used for reading/writing the mission and experiment spec files.
+
+The remaining Python imports (`rclpy`, `as2_python_api`, `as2_msgs`, `geometry_msgs`, `sensor_msgs`, `std_msgs`, `visualization_msgs`, `tf2_ros`, `rosbag2_py`, `rosidl_runtime_py`, `launch`, `launch_ros`) are provided by the ROS2 and Aerostack2 installations from step 1, not via pip.
+
+### 4. Clone this repository
+
+```bash
+git clone git@github.com:cvar-upm/project_coresense.git
 ```
 
 To start using this project, please go to the root folder of the project.
@@ -48,46 +79,28 @@ The flags for the components launcher are:
 
 
 ### 3. Launch a mission
-There are several missions that can be executed:
 
-- **AS2 keyboard teleoperation control**: You can use the keyboard teleoperation launched with the ground station, using the flag `-t`:
-  ```bash
-  ./launch_ground_station.bash -t
-  ```
-  You can launch a **swarm of drones** with the flag `-m` and control them with the keyboard teleoperation, as:
-  ```bash
-  ./launch_as2.bash -m
-  ```
-  ```bash
-  ./launch_ground_station.bash -m -t
-  ```
-- **AS2 Python API single drone mission**: You can execute a mission that used AS2 Python API, launching the mission with:
-  ```bash
-  python3 mission.py
-  ```
-- **AS2 Python API single drone mission using GPS**: You can execute a mission that used AS2 Python API with GPS, launching the mission with:
-  ```bash
-  python3 mission_gps.py
-  ```
-- **AS2 Python API swarm of drones mission**: You can execute a mission with a swarm of drones that used AS2 Python API, launching the mission with:
-  ```bash
-  python3 mission_swarm.py
-  ```
-  You must launch a **swarm of drones** with the flag `-m`, as:
-  ```bash
-  ./launch_as2.bash -m
-  ```
-  ```bash
-  ./launch_ground_station.bash -m
-  ```
-- **AS2 Mission Interpreter single drone mission**: You can execute a mission that used AS2 Mission Interpreter, launching the mission with:
-  ```bash
-  python3 mission_interpreter.py
-  ```
-- **AS2 Behavior Trees single drone mission**: You can execute a mission that used AS2 Behavior Trees, launching the mission with:
-  ```bash
-  python3 mission_behavior_tree.py
-  ```
+Missions are now defined as YAML specs and run through the experiment TUI, `tui_experiments.py`. Launch it from the project root:
+
+```bash
+python3 tui_experiments.py
+```
+
+The TUI has two modes, toggled with the **Spec Generator** / **Experiment Runner** buttons at the top of the screen:
+
+- **Spec Generator**: build and edit a mission spec — add/edit/delete waypoint areas (`Add [a]`, `Edit [e]`, `Delete [d]`), preview the resulting waypoints, then `Generate [g]` to turn the spec into a mission YAML, or `Generate & Run [r]` to generate and immediately launch it.
+- **Experiment Runner**: manage a batch of experiment runs (sweeps over parameters such as drone count or controller) — `Add [a]` / `Edit [e]` / `Delete [d]` runs in the list, then `Run All [r]` to execute them sequentially.
+
+Both screens support `Load [^o]` / `Save [^s]` to read and write the underlying YAML files. You can also open the TUI directly against an existing spec or experiments file:
+
+```bash
+python3 tui_experiments.py path/to/spec_or_experiments.yaml
+# or explicitly:
+python3 tui_experiments.py --spec path/to/spec.yaml
+python3 tui_experiments.py --experiments path/to/experiments.yaml
+```
+
+Before running a mission you still need the simulation stack up, as described in steps 1–2 above (`./launch_as2.bash` / `./launch_as2.bash -m` for a swarm, plus `./launch_ground_station.bash` if you want RViz/monitoring).
 
 ### 4. End the execution
 

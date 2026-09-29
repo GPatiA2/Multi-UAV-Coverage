@@ -16,17 +16,80 @@ _PROJECT_ROOT = Path(__file__).parent.parent
 _MESH_URI = 'file://' + str(
     _PROJECT_ROOT / 'assets' / 'models' / 'solar_panel' / 'meshes' / 'solar_panel.dae'
 )
-_PANEL_SCALE = 0.01
+_GROUND_MESH_URI = 'file://' + str(
+    _PROJECT_ROOT / 'assets' / 'models' / 'ground_plane' / 'ground_plane.dae'
+)
+_PANEL_SCALE = 0.01 * (1 / 3)
+_PANEL_SPACING = 0.5  # metres between fill panels along each row
 _PANEL_TOPIC = 'solar_panels'
+_GROUND_TOPIC = 'ground_plane'
 _FIXED_FRAME = 'earth'
 
 
-def build_panel_marker_array(waypoints: list, frame_id: str = _FIXED_FRAME) -> MarkerArray:
-    """Return a MarkerArray with one MESH_RESOURCE solar panel marker per waypoint."""
+def _yaw_quaternion(yaw_rad: float) -> Quaternion:
+    """Return a quaternion representing a pure yaw rotation."""
+    half = yaw_rad / 2.0
+    return Quaternion(x=0.0, y=0.0, z=math.sin(half), w=math.cos(half))
+
+
+def _same_row_fill(waypoints: list, orientation: float,
+                   panel_spacing: float = _PANEL_SPACING) -> list:
+    """Return fill positions between consecutive same-row waypoints.
+
+    Groups waypoints by their across-row coordinate, sorts each group along
+    the row, then emits points every `panel_spacing` metres between each
+    adjacent pair (excluding the endpoints, which are already in waypoints).
+
+    Projection formulas:
+        across-row  =  cos(ori)·x + sin(ori)·y
+        along-row   =  sin(ori)·x − cos(ori)·y
+    """
+    import collections
+
+    ori_rad = math.radians(orientation)
+    cos_o = math.cos(ori_rad)
+    sin_o = math.sin(ori_rad)
+
+    groups: dict = collections.defaultdict(list)
+    for wp in waypoints:
+        key = round(cos_o * wp[0] + sin_o * wp[1], 1)
+        groups[key].append(wp)
+
+    fill = []
+    for group in groups.values():
+        group.sort(key=lambda wp: sin_o * wp[0] - cos_o * wp[1])
+        for i in range(len(group) - 1):
+            w1, w2 = group[i], group[i + 1]
+            dx, dy = w2[0] - w1[0], w2[1] - w1[1]
+            gap = math.hypot(dx, dy)
+            n = max(1, round(gap / panel_spacing))
+            for k in range(1, n):
+                t = k / n
+                fill.append([w1[0] + t * dx, w1[1] + t * dy, w1[2]])
+    return fill
+
+
+def build_panel_marker_array(waypoints: list, frame_id: str = _FIXED_FRAME,
+                             orientation: float = 90.0) -> MarkerArray:
+    """Return a MarkerArray with MESH_RESOURCE solar panel markers.
+
+    One marker is placed at each waypoint position plus one midpoint panel
+    between every pair of consecutive same-row waypoints, so the visual rows
+    are filled in without needing denser inspection waypoints.
+
+    orientation: sweep street angle in degrees (matches the spec's orientation field).
+        Panels are yawed perpendicular to the row direction:
+        yaw = π/2 + radians(orientation)  →  orientation=90° gives yaw=π.
+    """
+    yaw = math.radians(orientation)
+    q = _yaw_quaternion(yaw)
+
+    all_positions = list(waypoints) + _same_row_fill(waypoints, orientation)
+
     msg = MarkerArray()
     seen: set = set()
     idx = 0
-    for wp in waypoints:
+    for wp in all_positions:
         key = (round(float(wp[0]), 3), round(float(wp[1]), 3))
         if key in seen:
             continue
@@ -42,7 +105,7 @@ def build_panel_marker_array(waypoints: list, frame_id: str = _FIXED_FRAME) -> M
         m.mesh_use_embedded_materials = True
         m.pose = Pose(
             position=Point(x=float(wp[0]), y=float(wp[1]), z=0.0),
-            orientation=Quaternion(x=0.0, y=0.0, z=0.0, w=1.0),
+            orientation=q,
         )
         m.scale = Vector3(x=_PANEL_SCALE, y=_PANEL_SCALE, z=_PANEL_SCALE)
         m.color = ColorRGBA(r=1.0, g=1.0, b=1.0, a=1.0)
@@ -58,8 +121,13 @@ def publish_panel_markers(
     topic: str = _PANEL_TOPIC,
     frame_id: str = _FIXED_FRAME,
     subscriber_timeout: float = 5.0,
+    orientation: float = 90.0,
 ) -> None:
-    """Create a publisher on `topic`, wait for the overlay subscriber, then publish once."""
+    """Create a publisher on `topic`, wait for the overlay subscriber, then publish once.
+
+    orientation: sweep street angle in degrees, forwarded to build_panel_marker_array
+        so panels are yawed to align with their inspection row direction.
+    """
     import rclpy
 
     import rclpy.qos
@@ -80,9 +148,71 @@ def publish_panel_markers(
             'is the overlay node running?'
         )
 
-    msg = build_panel_marker_array(waypoints, frame_id=frame_id)
+    msg = build_panel_marker_array(waypoints, frame_id=frame_id, orientation=orientation)
     pub.publish(msg)
     node.get_logger().info(f'[panels] published {len(msg.markers)} solar panel markers on "{topic}"')
+
+
+def build_ground_marker(size_x: float, size_y: float,
+                        frame_id: str = _FIXED_FRAME) -> Marker:
+    """Return a MESH_RESOURCE marker for the textured ground plane.
+
+    size_x, size_y: dimensions in metres (arena width × height).
+    The unit-plane mesh is scaled to fill the arena; z=−0.01 puts it just
+    below the panel base so it doesn't z-fight with ground-level objects.
+    """
+    m = Marker()
+    m.header = Header(frame_id=frame_id)
+    m.ns = 'ground'
+    m.id = 0
+    m.type = Marker.MESH_RESOURCE
+    m.action = Marker.ADD
+    m.mesh_resource = _GROUND_MESH_URI
+    m.mesh_use_embedded_materials = True
+    m.pose = Pose(
+        position=Point(x=0.0, y=0.0, z=-0.01),
+        orientation=Quaternion(x=0.0, y=0.0, z=0.0, w=1.0),
+    )
+    m.scale = Vector3(x=float(size_x), y=float(size_y), z=1.0)
+    m.color = ColorRGBA(r=1.0, g=1.0, b=1.0, a=1.0)
+    return m
+
+
+def publish_ground_marker(
+    node,
+    size_x: float,
+    size_y: float,
+    topic: str = _GROUND_TOPIC,
+    frame_id: str = _FIXED_FRAME,
+    subscriber_timeout: float = 5.0,
+) -> None:
+    """Publish a single textured ground-plane marker on `topic`."""
+    import rclpy
+    import rclpy.qos
+
+    qos = rclpy.qos.QoSProfile(
+        depth=10,
+        durability=rclpy.qos.DurabilityPolicy.TRANSIENT_LOCAL,
+        reliability=rclpy.qos.ReliabilityPolicy.RELIABLE,
+    )
+    pub = node.create_publisher(MarkerArray, topic, qos)
+
+    deadline = time.time() + subscriber_timeout
+    while pub.get_subscription_count() == 0 and time.time() < deadline:
+        rclpy.spin_once(node, timeout_sec=0.05)
+
+    if pub.get_subscription_count() == 0:
+        node.get_logger().warn(
+            f'[ground] no subscriber on "{topic}" after {subscriber_timeout}s — '
+            'is RViz running with a Ground display?'
+        )
+
+    arr = MarkerArray()
+    arr.markers.append(build_ground_marker(size_x, size_y, frame_id=frame_id))
+    pub.publish(arr)
+    node.get_logger().info(
+        f'[ground] published ground plane ({size_x:.1f}×{size_y:.1f} m) on "{topic}"'
+    )
 
 
 # Per-drone sphere colors (R, G, B)

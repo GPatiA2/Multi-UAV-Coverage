@@ -1,26 +1,46 @@
 fileversion: 3
 
 robots:
+  cf0:
+    enabled: true
+    uri: radio://0/80/2M/E7E7E72000
+    initial_position: [0.0, 0.0, 0.0]
+    type: cf0
+
   cf1:
     enabled: true
-    uri: radio://0/80/2M/E7E7E7E7E7
+    uri: radio://0/80/2M/E7E7E72001
     initial_position: [0.0, 0.0, 0.0]
-    type: cf21
+    type: cf1
 
-# cf2:
-#   enabled: true
-#   uri: radio://0/80/2M/E7E7E7EEEE
-#   initial_position: [0.0, 0.0, 0.0]
-#   type: cf21
-
-# cf3:
-#   enabled: true
-#   uri: radio://0/1/1M/E7E7E7AAAB
-#   initial_position: [0.0, 0.0, 0.0]
-#   type: cf21
+  cf2:
+    enabled: true
+    uri: radio://0/80/2M/E7E7E72003
+    initial_position: [0.0, 0.0, 0.0]
+    type: cf2
 
 robot_types:
-  cf21:
+  cf0:
+    motion_capture:
+      tracking: "librigidbodytracker"
+      marker: default_single_marker
+      dynamics: default
+    big_quad: false
+    battery:
+      voltage_warning: 3.8
+      voltage_critical: 3.7
+
+  cf1:
+    motion_capture:
+      tracking: "librigidbodytracker"
+      marker: default_single_marker
+      dynamics: default
+    big_quad: false
+    battery:
+      voltage_warning: 3.8
+      voltage_critical: 3.7
+
+  cf2:
     motion_capture:
       tracking: "librigidbodytracker"
       marker: default_single_marker
@@ -40,6 +60,10 @@ all:
         frequency: 10
       status:
         frequency: 1
+    custom_topics:
+      imu:
+        frequency: 50
+        vars: ["acc.x", "acc.y", "acc.z", "gyro.x", "gyro.y", "gyro.z"]
   firmware_params:
     commander:
       enHighLevel: 1
@@ -49,6 +73,7 @@ all:
     locSrv:
       extPosStdDev: 1e-3
       extQuatStdDev: 0.5e-1
+
   reference_frame: "world"
   broadcasts:
     num_repeats: 15

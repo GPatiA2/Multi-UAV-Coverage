@@ -20,6 +20,7 @@ import math
 
 import numpy as np
 import rclpy
+import rclpy.parameter
 from rclpy.node import Node
 from sensor_msgs.msg import Image, CameraInfo
 from std_msgs.msg import Header
@@ -42,14 +43,20 @@ _DEFAULT_FOV_H = 90.0
 
 class FakeCameraPub(Node):
     def __init__(self, namespace: str, width: int, height: int, fps: float,
-                 fov_h_deg: float):
-        super().__init__('fake_camera_pub', namespace=namespace)
+                 fov_h_deg: float, complete_tf_chain: bool = False,
+                 use_sim_time: bool = False):
+        param_overrides = []
+        if use_sim_time:
+            param_overrides.append(rclpy.parameter.Parameter(
+                'use_sim_time', rclpy.parameter.Parameter.Type.BOOL, True))
+        super().__init__('fake_camera_pub', namespace=namespace,
+                         parameter_overrides=param_overrides)
         self._namespace = namespace
         self._width = width
         self._height = height
         self._camera_frame = f'{namespace}/camera_link'
 
-        self._broadcast_nadir_tf(namespace)
+        self._broadcast_nadir_tf(namespace, complete_tf_chain)
 
         fov_h_rad = math.radians(fov_h_deg)
         fx = (width / 2.0) / math.tan(fov_h_rad / 2.0)
@@ -92,20 +99,36 @@ class FakeCameraPub(Node):
             f'| fx={fx:.1f} fy={fy:.1f} cx={cx:.1f} cy={cy:.1f}'
         )
 
-    def _broadcast_nadir_tf(self, namespace: str) -> None:
+    def _broadcast_nadir_tf(self, namespace: str, complete_tf_chain: bool) -> None:
         self._static_tf_broadcaster = StaticTransformBroadcaster(self)
+        stamp = self.get_clock().now().to_msg()
+        transforms = []
+
+        if complete_tf_chain:
+            # Real hardware bags lack the simulator-published gimbal chain.
+            # Replicate: base_link → gimbal_base → gimbal (both identity in sim).
+            for parent, child in [
+                (f'{namespace}/base_link', f'{namespace}/gimbal_base'),
+                (f'{namespace}/gimbal_base', f'{namespace}/gimbal'),
+            ]:
+                tf = TransformStamped()
+                tf.header.stamp = stamp
+                tf.header.frame_id = parent
+                tf.child_frame_id = child
+                tf.transform.rotation.w = 1.0
+                transforms.append(tf)
+
         t = TransformStamped()
-        t.header.stamp = self.get_clock().now().to_msg()
+        t.header.stamp = stamp
         t.header.frame_id = f'{namespace}/gimbal'
         t.child_frame_id = f'{namespace}/camera_link'
-        t.transform.translation.x = 0.0
-        t.transform.translation.y = 0.0
-        t.transform.translation.z = 0.0
         t.transform.rotation.x = _NADIR_Q[0]
         t.transform.rotation.y = _NADIR_Q[1]
         t.transform.rotation.z = _NADIR_Q[2]
         t.transform.rotation.w = _NADIR_Q[3]
-        self._static_tf_broadcaster.sendTransform(t)
+        transforms.append(t)
+
+        self._static_tf_broadcaster.sendTransform(transforms)
 
     def _publish(self) -> None:
         stamp = self.get_clock().now().to_msg()
@@ -135,10 +158,17 @@ def main() -> int:
     parser.add_argument('--fps', type=float, default=_DEFAULT_FPS)
     parser.add_argument('--fov', type=float, default=_DEFAULT_FOV_H,
                         help='Horizontal field of view in degrees (default: 90)')
+    parser.add_argument('--complete-tf-chain', action='store_true',
+                        help='Also publish base_link->gimbal_base->gimbal as static identity TFs '
+                             '(needed when replaying real-hardware rosbags that lack the simulator gimbal chain)')
+    parser.add_argument('--use-sim-time', action='store_true',
+                        help='Use simulation (bag) time; required when replaying bags with --clock')
     args = parser.parse_args()
 
     rclpy.init()
-    node = FakeCameraPub(args.namespace, args.width, args.height, args.fps, args.fov)
+    node = FakeCameraPub(args.namespace, args.width, args.height, args.fps, args.fov,
+                         complete_tf_chain=args.complete_tf_chain,
+                         use_sim_time=args.use_sim_time)
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:

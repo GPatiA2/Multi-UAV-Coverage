@@ -37,6 +37,17 @@ Visualization Manager:
   Displays:
     - Class: rviz_default_plugins/MarkerArray
       Enabled: true
+      Name: Ground
+      Namespaces:
+        ground: true
+      Topic:
+        Depth: 10
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /ground_plane
+    - Class: rviz_default_plugins/MarkerArray
+      Enabled: true
       Name: SolarPanels
       Namespaces:
         solar_panels: true

@@ -21,6 +21,7 @@ def _build_node(context, *args, **kwargs):
     render_scale = float(LaunchConfiguration('render_scale').perform(context))
     max_fps = float(LaunchConfiguration('max_fps').perform(context))
     cell_count = int(LaunchConfiguration('cell_count').perform(context))
+    use_sim_time = LaunchConfiguration('use_sim_time').perform(context).lower() == 'true'
 
     fov_rad = math.radians(fov_h)
     fx = (width / 2.0) / math.tan(fov_rad / 2.0)
@@ -29,6 +30,7 @@ def _build_node(context, *args, **kwargs):
     cy = height / 2.0
 
     params = {
+        'use_sim_time': use_sim_time,
         'fixed_frame': 'earth',
         'near_plane': 0.05,
         'far_plane': 2000.0,
@@ -48,7 +50,7 @@ def _build_node(context, *args, **kwargs):
         'displays.GridDisplay.cell_size': 1.0,
         'displays.GridDisplay.line_width': 0.02,
         'displays.GridDisplay.color_rgba': [0.4, 0.4, 0.4, 0.8],
-        'displays.MarkerArrayDisplay.topics': ['/solar_panels'],
+        'displays.MarkerArrayDisplay.topics': ['/solar_panels', '/rotated_panels'],
         'displays.MarkerArrayDisplay.queue_size': 10,
     }
 
@@ -78,5 +80,7 @@ def generate_launch_description():
                               description='Max overlay render FPS (0 = unlimited)'),
         DeclareLaunchArgument('cell_count', default_value='30',
                               description='Grid cell count per axis'),
+        DeclareLaunchArgument('use_sim_time', default_value='false',
+                              description='Use simulation (bag) time instead of wall clock'),
         OpaqueFunction(function=_build_node),
     ])

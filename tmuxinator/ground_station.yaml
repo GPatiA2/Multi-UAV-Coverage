@@ -1,10 +1,11 @@
 <%
 # Input parameters
-drone_namespace = @settings["drone_namespace"]
-keyboard_teleop = @settings["keyboard_teleop"] == "true"
-rviz            = @settings["rviz"] == "true"
-rosbag          = @settings["rosbag"] == "true"
-rviz_config     = @settings["rviz_config"] || "config_ground_station/rviz2_config.rviz"
+drone_namespace  = @settings["drone_namespace"]
+keyboard_teleop  = @settings["keyboard_teleop"] == "true"
+rviz             = @settings["rviz"] == "true"
+rosbag           = @settings["rosbag"] == "true"
+camera_overlay   = @settings["camera_overlay"] == "true"
+rviz_config      = @settings["rviz_config"] || "config_ground_station/rviz2_config.rviz"
 %>
 
 name: ground_station
@@ -43,8 +44,10 @@ windows:
       layout:
       panes:
           - ros2 run knowledge_core kb_tui
-          - echo "Run the mission here"
+          - >-
+            echo "ros2 topic pub --once /drone1/kb/add_fact std_msgs/msg/String \"data: 'drone1 droneStatus failed'\""
 
+  <%- if camera_overlay %>
   # Camera AR overlay (fake camera + marker overlay per drone)
   - camera_overlay:
       layout: tiled
@@ -53,3 +56,5 @@ windows:
         - python3 utils/fake_camera_pub.py --namespace <%= drone %>
         - ros2 launch ./launch/camera_overlay.launch.py namespace:=<%= drone %>
     <%- end %>
+        - python3 utils/rotated_panels_pub.py
+  <%- end %>

@@ -1,0 +1,82 @@
+<%
+# Input parameters
+drone_namespace   = @settings["drone_namespace"]
+base_launch       = @settings["base_launch"] == "true"
+kb_monitor_config = @settings["kb_monitor_config"] || "config/kb_monitor_config_reauction_colaware.json"
+%>
+name: <%= drone_namespace %>
+attach: false
+root: ./
+startup_window: mission_monitoring
+windows:
+  # Platform
+  - platform:
+      layout: tiled
+      panes:
+      <%- if base_launch %>
+      - ros2 launch as2_platform_crazyflie crazyflie_swarm_launch.py
+          swarm_config_file:=config/config_cf.yaml
+      <%- else %>
+      - echo "Platform already launched in the first tmux session"
+      <%- end %>
+
+  # Basic Robotics Functions
+  - basics_robotics_functions:
+      layout:
+      panes:
+        # State Estimation
+        - ros2 launch as2_state_estimator state_estimator_launch.py
+            namespace:=<%= drone_namespace %>
+            config_file:=config/config_cf.yaml
+        # Motion Controller
+        - ros2 launch as2_motion_controller controller_launch.py
+            namespace:=<%= drone_namespace %>
+            config_file:=config/config_cf.yaml
+            plugin_name:=pid_speed_controller
+            plugin_config_file:=config/pid_speed_controller.yaml
+
+  # Behaviors
+  - behaviors:
+      layout:
+      panes:
+        # Motion Behaviors
+        - ros2 launch as2_behaviors_motion motion_behaviors_launch.py
+            namespace:=<%= drone_namespace %>
+            config_file:=config/config_cf.yaml
+        # Auction Behavior
+        - ros2 launch as2_auction_behavior auction_behavior_launch.py
+            namespace:=<%= drone_namespace %>
+            behavior_config_file:=config/config_cf.yaml
+        # Collision Avoidance Behavior
+        - ros2 launch as2_behaviors_collision_avoidance collision_avoidance_behavior_launch.py
+            namespace:=<%= drone_namespace %>
+            use_sim_time:=false
+            log_level:=info
+
+  # Mission execution
+  - mission_execution:
+      layout:
+      panes:
+        - ros2 run as2_python_api mission_executor
+                --n <%= drone_namespace %>
+                --add_namespace
+                --timer_freq 2.0
+        - ros2 run as2_python_api kb_monitor --drone_namespace <%= drone_namespace %> <%= kb_monitor_config %>
+
+  # Knowledge Base
+  - knowledge_base:
+      layout:
+      panes:
+        - ros2 launch knowledge_core knowledge_core.launch.py
+            namespace:=<%= drone_namespace %>
+
+        # CollectiveAwareness
+        - ros2 launch as2_ca ca_gateway_launch.py
+            namespace:=<%= drone_namespace %>
+
+  # Mission monitoring
+  - mission_monitoring:
+      layout:
+      panes:
+        - ros2 run as2_alphanumeric_viewer as2_alphanumeric_viewer_node
+            --ros-args -r  __ns:=/<%= drone_namespace %>

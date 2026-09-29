@@ -4,6 +4,8 @@ drone_namespace           = @settings["drone_namespace"]
 simulation_config_file    = @settings["simulation_config_file"]
 motion_controller_plugin  = @settings["motion_controller_plugin"]
 base_launch               = @settings["base_launch"] == "true"
+kb_monitor_config         = @settings["kb_monitor_config"] || "config/kb_monitor_config_rowaware.json"
+behavior_config_file      = @settings["behavior_config_file"] || "config/config.yaml"
 %>
 name: <%= drone_namespace %>
 attach: false
@@ -52,7 +54,7 @@ windows:
         # Auction Behavior
         - ros2 launch as2_auction_behavior auction_behavior_launch.py
             namespace:=<%= drone_namespace %>
-            behavior_config_file:=config/config.yaml
+            behavior_config_file:=<%= behavior_config_file %>
         # Collision Avoidance Behavior
         - ros2 launch as2_behaviors_collision_avoidance collision_avoidance_behavior_launch.py
             namespace:=<%= drone_namespace %>
@@ -67,7 +69,7 @@ windows:
                 --n <%= drone_namespace %>
                 --add_namespace
                 --timer_freq 2.0 
-        - ros2 run as2_python_api kb_monitor --drone_namespace <%= drone_namespace %> config/kb_monitor_config.json
+        - ros2 run as2_python_api kb_monitor --drone_namespace <%= drone_namespace %> <%= kb_monitor_config %>
 
   # Knowledge Base
   - knowledge_base:

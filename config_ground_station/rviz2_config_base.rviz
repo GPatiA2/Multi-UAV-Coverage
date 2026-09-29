@@ -5,6 +5,7 @@ Panels:
     Property Tree Widget:
       Expanded:
         - /Global Options1
+        - /Ground1
         - /Grid1
         - /TF1/Frames1
         - /TF1/Tree1
@@ -32,6 +33,17 @@ __CAMERAS_PANEL_EXPANDED__      Splitter Ratio: 0.5382353067398071
 Visualization Manager:
   Class: ""
   Displays:
+    - Class: rviz_default_plugins/MarkerArray
+      Enabled: true
+      Name: Ground
+      Namespaces:
+        ground: true
+      Topic:
+        Depth: 10
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /ground_plane
     - Class: rviz_default_plugins/MarkerArray
       Enabled: true
       Name: SolarPanels

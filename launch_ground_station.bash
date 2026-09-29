@@ -9,6 +9,7 @@ usage() {
     echo "      -n: drone namespaces, comma separated. Default get from world description config file"
     echo "      -R: use real hardware tmuxinator config (ground_station_real.yaml). Default: simulation (ground_station.yaml)"
     echo "      -M: disable mocap4ros2 OptiTrack driver (enabled by default when using -R)"
+    echo "      -C: enable camera AR overlay (use --complete-tf-chain when replaying real-hardware rosbags)"
     echo "      -g: launch using gnome-terminal instead of tmux. Default not set"
 }
 
@@ -18,12 +19,13 @@ keyboard_teleop="false"
 rviz="true"
 rosbag="false"
 mocap4ros2="false"
+camera_overlay="false"
 drones_namespace_comma=""
 use_gnome="false"
 tmuxinator_config="tmuxinator/ground_station.yaml"
 
 # Parse command line arguments
-while getopts "w:tvrn:RMg" opt; do
+while getopts "w:tvrn:RMCg" opt; do
   case ${opt} in
     w )
       simulation_config="${OPTARG}"
@@ -46,6 +48,9 @@ while getopts "w:tvrn:RMg" opt; do
       ;;
     M )
       mocap4ros2="false"
+      ;;
+    C )
+      camera_overlay="true"
       ;;
     g )
       use_gnome="true"
@@ -90,6 +95,7 @@ eval "tmuxinator ${tmuxinator_mode} -n ground_station -p ${tmuxinator_config} \
   rviz=${rviz} \
   rosbag=${rosbag} \
   mocap4ros2=${mocap4ros2} \
+  camera_overlay=${camera_overlay} \
   rviz_config=${rviz_config_path} \
   ${tmuxinator_end}"
 
