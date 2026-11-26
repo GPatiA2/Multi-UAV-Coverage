@@ -1,6 +1,7 @@
 # Paired campaign, scenario S3: every method reads the same seeded schedule
 # (experiments/failure_schedule.yaml), so rep r of each method has the same
-# failing drone(s), progress and panel. Regenerate with generate_failure_schedule.py.
+# failing drone(s), progress and panel. No drone fails in S3, so oracle and
+# norecovery would behave exactly like decentralized and are left out. Regenerate with generate_failure_schedule.py.
 runs:
 - name: multi_panel_failure_runs
   world_dir: config/exp_config/multi_panel_failure_runs
@@ -9,7 +10,5 @@ runs:
   - centralized
   - decentralized
   - cbba
-  - oracle
-  - norecovery
   times: 10
   failure_schedule: experiments/failure_schedule.yaml
