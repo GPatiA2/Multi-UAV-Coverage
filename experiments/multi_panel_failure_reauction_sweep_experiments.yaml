@@ -1,0 +1,12 @@
+runs:
+- name: multi_panel_failure_runs
+  world_dir: config/exp_config/multi_panel_failure_runs
+  mission_dir: missions/multi_panel_failure_runs
+  modes:
+  - decentralized
+  times: 5
+  reinspect:
+  - waypoint: random
+    at_progress: random
+  - waypoint: random
+    at_progress: random

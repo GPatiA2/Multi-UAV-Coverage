@@ -1,1 +1,4 @@
 rosbags/*
+__pycache__/
+*.pyc
+cache/.kb_handler_opts.json

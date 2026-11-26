@@ -1,0 +1,6 @@
+runs:
+- name: No_Fail_Run
+  world_dir: config/exp_config/No_Fail_Run
+  mission_dir: missions/No_Fail_Run
+  mode: cbba
+  times: 3

@@ -1,0 +1,8 @@
+runs:
+- name: 3_area_no_failure
+  mission_dir: missions/3_area_no_failure
+  world_dir: config/exp_config/3_area_no_failure
+  modes:
+  - centralized
+  - decentralized
+  times: 5

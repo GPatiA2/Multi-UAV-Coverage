@@ -44,7 +44,8 @@ class Swarm():
             waypoints_spacing: float,
             theta: float = None,
             uavs_weight_list: list = None,
-            filter_path_waypoints: bool = False) -> list:
+            filter_path_waypoints: bool = False,
+            use_powell: bool = False) -> list:
         """ Get UAVs path for a given area to be covered, in GPS coordinates
         Args:
             uav_state (dict): Dictionary with keys as uav names and values as another
@@ -105,7 +106,8 @@ class Swarm():
             waypoints_spacing,
             theta,
             uavs_weight_list,
-            filter_path_waypoints)
+            filter_path_waypoints,
+            use_powell=use_powell)
 
         # Convert the path to GPS coordinates
         uavs_path = []
@@ -182,7 +184,8 @@ class Swarm():
             waypoints_spacing: float,
             theta: float = None,
             uavs_weight_list: list = None,
-            filter_path_waypoints: bool = False) -> list:
+            filter_path_waypoints: bool = False,
+            use_powell: bool = False) -> list:
         """ Get UAVs path for a given area to be covered
         Args:
             uav_state (dict): Dictionary with keys as uav names and values as another
@@ -216,7 +219,8 @@ class Swarm():
             waypoints_spacing,
             theta,
             uavs_weight_list,
-            filter_path_waypoints)
+            filter_path_waypoints,
+            use_powell=use_powell)
 
     @staticmethod
     def compute_swarms_algorithm(
@@ -229,7 +233,8 @@ class Swarm():
             waypoints_spacing: float,
             theta: float = None,
             uavs_weight_list: list = None,
-            filter_path_waypoints: bool = False) -> list:
+            filter_path_waypoints: bool = False,
+            use_powell: bool = False) -> list:
         """ Get UAVs path for a given area to be covered
         Args:
             initial_position_list (list): List of initial positions of the UAVs
@@ -263,7 +268,8 @@ class Swarm():
             initial_position_list,
             last_position_list,
             path_waypoints,
-            uavs_weight_list)
+            uavs_weight_list,
+            use_powell=use_powell)
 
         if filter_path_waypoints:
             uavs_path = Swarm.filter_waypoints(uavs_path)
@@ -355,7 +361,8 @@ class Swarm():
             initial_position_list,
             last_position_list,
             path_waypoints,
-            uavs_weight_list=None):
+            uavs_weight_list=None,
+            use_powell: bool = False):
         """ Algorithm to distribute the waypoints of the area to each UAV
         Args:
             distribution_algorithm (str): Distribution algorithm to use. Options are: 'binpat'
@@ -376,7 +383,8 @@ class Swarm():
                 initial_position_list,
                 last_position_list,
                 path_waypoints,
-                uavs_weight_list)
+                uavs_weight_list,
+                use_powell=use_powell)
         else:
             raise ValueError(f'Path algorithm {distribution_algorithm} not implemented')
 

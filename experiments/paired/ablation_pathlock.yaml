@@ -1,0 +1,16 @@
+# Path-lock ablation (plan, critique 5): auction with and without the pairwise
+# path-lock, S0 (no failure) and S1 (seeded single-drone failure), N = 3-5.
+runs:
+- name: ablation_S0
+  world_dir: config/exp_config/No_Fail_Run
+  mission_dir: missions/No_Fail_Run
+  mission_glob: '*_count[345].yaml'
+  modes: [decentralized, nolock]
+  times: 10
+- name: ablation_S1
+  world_dir: config/exp_config/FailRun
+  mission_dir: missions/FailRun
+  mission_glob: '*_count[345].yaml'
+  modes: [decentralized, nolock]
+  times: 10
+  failure_schedule: experiments/failure_schedule.yaml

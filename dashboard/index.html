@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IC-DCPP dashboard</title>
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #fff; --text: #1d2330; --muted: #6b7280; --border: #e3e6eb;
+  --accent: #2563eb; --ok: #15803d; --bad: #b91c1c; --warn: #b45309; --run: #2563eb; --q: #9ca3af;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #12151b; --panel: #1b1f27; --text: #e5e7eb; --muted: #9aa3b2; --border: #2b313c;
+          --accent: #60a5fa; --ok: #4ade80; --bad: #f87171; --warn: #fbbf24; --run: #60a5fa; --q: #6b7280; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+       font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1280px; margin: 0 auto; padding: 16px; }
+header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+h1 { font-size: 20px; margin: 0; }
+h2 { font-size: 15px; margin: 0 0 10px; }
+.muted { color: var(--muted); }
+.panel { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 14px; margin-bottom: 14px; }
+.steps { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; }
+.step { border: 1px solid var(--border); border-left: 4px solid var(--q); border-radius: 6px; padding: 8px 10px; }
+.step.in_progress { border-left-color: var(--run); } .step.done { border-left-color: var(--ok); }
+.step.blocked { border-left-color: var(--bad); }
+.step .t { font-weight: 600; } .step .m { font-size: 12px; color: var(--muted); }
+.pill { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 99px; border: 1px solid currentColor; white-space: nowrap; }
+.s-queued, .s-pending { color: var(--q); } .s-running, .s-in_progress { color: var(--run); }
+.s-done, .s-finished { color: var(--ok); } .s-failed, .s-blocked, .s-dead { color: var(--bad); }
+.s-interrupted, .s-stale { color: var(--warn); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; margin: 10px 0; }
+.tile { border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; }
+.tile .v { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tile .l { font-size: 12px; color: var(--muted); }
+.bar { height: 10px; border-radius: 5px; background: var(--border); overflow: hidden; display: flex; }
+.bar span { display: block; height: 100%; }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+select, input { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 5px; padding: 4px 6px; font: inherit; }
+.tablewrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+th { font-size: 12px; color: var(--muted); font-weight: 600; position: sticky; top: 0; background: var(--panel); }
+td.num, th.num { text-align: right; }
+a { color: var(--accent); }
+.current { border: 1px solid var(--run); border-radius: 6px; padding: 8px 10px; margin: 10px 0; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>IC-DCPP · revisión IJMAV</h1>
+    <span class="muted" id="updated"></span>
+  </header>
+
+  <section class="panel">
+    <h2>Plan <a class="muted" id="plandoc" target="_blank" style="font-weight:400;font-size:12px">doc</a></h2>
+    <div class="steps" id="steps"></div>
+  </section>
+
+  <section class="panel">
+    <div class="row">
+      <h2 style="margin:0">Campaña</h2>
+      <select id="campaign"></select>
+      <span id="cstatus"></span>
+    </div>
+    <div id="summary"></div>
+    <div id="bymethod" class="tablewrap"></div>
+  </section>
+
+  <section class="panel">
+    <div class="row" style="margin-bottom:8px">
+      <h2 style="margin:0">Ejecuciones</h2>
+      <select id="fstate"><option value="">todos los estados</option><option>queued</option><option>running</option><option>done</option><option>failed</option></select>
+      <select id="fmethod"><option value="">todos los métodos</option></select>
+      <input id="ftext" placeholder="filtrar por nombre…">
+    </div>
+    <div class="tablewrap" id="runs"></div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const pill = s => `<span class="pill s-${esc(s)}">${esc(String(s).replace('_', ' '))}</span>`;
+const now = () => Date.now() / 1000;
+function dur(s) {
+  if (s == null || !isFinite(s)) return '–';
+  s = Math.round(s); const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+  return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : m ? `${m}m ${s % 60}s` : `${s}s`;
+}
+const fmt = v => v == null ? '–' : Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 1 ? v.toFixed(2) : v.toFixed(3);
+const clock = t => t ? new Date(t * 1000).toLocaleString([], {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'}) : '–';
+const failDesc = r => (r.failure || []).map(f => f.drone + (f.delay != null ? `@${f.delay}s` : f.at_waypoint != null ? `@wp${f.at_waypoint}` : f.progress != null ? `@${f.progress}` : '')).join(', ')
+                     + ((r.reinspect || []).length ? ` +${r.reinspect.length} reinsp` : '');
+
+let campaigns = [], staleAfter = 1800, selected = null;
+
+function effStatus(c) {
+  if (c.status !== 'running') return c.status.startsWith('crashed') ? 'failed' : c.status;
+  if (c.alive === false) return 'dead';
+  if (now() - c.updated > staleAfter) return 'stale';
+  return 'running';
+}
+
+function renderPlan(plan) {
+  $('plandoc').href = plan.plan_doc || '#';
+  $('steps').innerHTML = (plan.steps || []).map(s => `
+    <div class="step ${esc(s.status)}">
+      <div class="row" style="justify-content:space-between"><span class="t">${s.id}. ${esc(s.title)}</span>${pill(s.status)}</div>
+      <div class="m">${esc(s.estimate || '')}${s.updated ? ' · ' + esc(s.updated) : ''}${s.thread ? ' · ' + esc(s.thread) : ''}</div>
+      ${s.note ? `<div class="m">${esc(s.note)}</div>` : ''}
+    </div>`).join('');
+}
+
+function renderCampaign() {
+  const c = campaigns.find(x => x.id === selected);
+  if (!c) { $('summary').innerHTML = '<p class="muted">Aún no hay campañas. Aparecen en results/_campaigns/ en cuanto se lanza run_experiments.py.</p>'; $('runs').innerHTML = ''; $('bymethod').innerHTML = ''; $('cstatus').innerHTML = ''; return; }
+  const st = effStatus(c), runs = c.runs;
+  const n = k => runs.filter(r => r.state === k).length;
+  const done = n('done'), failed = n('failed'), running = n('running'), queued = n('queued'), total = runs.length;
+  const durs = runs.filter(r => r.state === 'done' && r.duration).map(r => r.duration);
+  const mean = durs.length ? durs.reduce((a, b) => a + b) / durs.length : null;
+  const cur = runs.find(r => r.state === 'running');
+  const curElapsed = cur ? now() - cur.started : 0;
+  const eta = mean != null && st === 'running' ? (queued * mean + Math.max(0, mean - curElapsed) * (cur ? 1 : 0)) : null;
+  const end = c.ended || (st === 'running' ? now() : c.updated);
+  const pct = x => (100 * x / total).toFixed(2) + '%';
+
+  $('cstatus').innerHTML = pill(st) + ` <span class="muted">${esc(c.config)} · ${esc(c.launch_mode)} · ${esc(c.host)}</span>`;
+  $('summary').innerHTML = `
+    <div class="tiles">
+      <div class="tile"><div class="v">${done + failed}/${total}</div><div class="l">completadas (${((done + failed) / total * 100).toFixed(1)}%)</div></div>
+      <div class="tile"><div class="v" style="color:var(--ok)">${done}</div><div class="l">ok</div></div>
+      <div class="tile"><div class="v" style="color:var(--bad)">${failed}</div><div class="l">fallidas</div></div>
+      <div class="tile"><div class="v">${queued}</div><div class="l">en cola</div></div>
+      <div class="tile"><div class="v">${dur(end - c.started)}</div><div class="l">transcurrido · desde ${clock(c.started)}</div></div>
+      <div class="tile"><div class="v">${dur(mean)}</div><div class="l">media por ejecución</div></div>
+      <div class="tile"><div class="v">${eta != null ? dur(eta) : '–'}</div><div class="l">ETA${eta != null ? ' · ' + clock(now() + eta) : ''}</div></div>
+    </div>
+    <div class="bar" title="ok / fallidas / en curso">
+      <span style="width:${pct(done)};background:var(--ok)"></span><span style="width:${pct(failed)};background:var(--bad)"></span><span style="width:${pct(running)};background:var(--run)"></span>
+    </div>
+    ${cur ? `<div class="current">En curso: <b>${esc(cur.name)}</b> · ${esc(cur.method)} · N=${cur.n_drones ?? '?'} · fase <b>${esc(cur.phase || '?')}</b> · ${dur(curElapsed)}${cur.attempt > 1 ? ` · intento ${cur.attempt}` : ''}</div>` : ''}
+    ${st === 'dead' ? '<p style="color:var(--bad)">El proceso de run_experiments.py ya no existe pero la campaña no se cerró (¿contenedor reiniciado o kill -9?).</p>' : ''}
+    ${st === 'stale' ? `<p style="color:var(--warn)">Sin actualizaciones desde hace ${dur(now() - c.updated)}.</p>` : ''}`;
+
+  // per-method breakdown with mean metrics
+  const metricKeys = [...new Set(runs.flatMap(r => Object.keys(r.metrics || {})))];
+  const methods = [...new Set(runs.map(r => r.method))];
+  const fm = $('fmethod'), keep = fm.value;
+  fm.innerHTML = '<option value="">todos los métodos</option>' + methods.map(m => `<option ${m === keep ? 'selected' : ''}>${esc(m)}</option>`).join('');
+  const avg = (rs, k) => { const v = rs.map(r => r.metrics?.[k]).filter(x => x != null); return v.length ? v.reduce((a, b) => a + b) / v.length : null; };
+  $('bymethod').innerHTML = methods.length > 1 || metricKeys.length ? `<table style="margin-top:12px"><tr><th>método</th><th class="num">ok</th><th class="num">fallidas</th><th class="num">total</th>${metricKeys.map(k => `<th class="num">${esc(k)} (media)</th>`).join('')}</tr>
+    ${methods.map(m => { const rs = runs.filter(r => r.method === m), ok = rs.filter(r => r.state === 'done');
+      return `<tr><td>${esc(m)}</td><td class="num">${ok.length}</td><td class="num">${rs.filter(r => r.state === 'failed').length}</td><td class="num">${rs.length}</td>${metricKeys.map(k => `<td class="num">${fmt(avg(ok, k))}</td>`).join('')}</tr>`; }).join('')}</table>` : '';
+
+  const fs = $('fstate').value, fmv = fm.value, ft = $('ftext').value.toLowerCase();
+  const shown = runs.map((r, i) => [r, i]).filter(([r]) => (!fs || r.state === fs) && (!fmv || r.method === fmv) && (!ft || r.name.toLowerCase().includes(ft)));
+  $('runs').innerHTML = `<table><tr><th class="num">#</th><th>estado</th><th>nombre</th><th>método</th><th>escenario</th><th class="num">N</th><th class="num">rep</th><th>fallo</th><th class="num">duración</th><th>fin</th>${metricKeys.map(k => `<th class="num">${esc(k)}</th>`).join('')}<th></th></tr>
+    ${shown.map(([r, i]) => `<tr>
+      <td class="num muted">${i + 1}</td><td>${pill(r.state)}${r.state === 'running' && r.phase ? ` <span class="muted">${esc(r.phase)}</span>` : ''}</td>
+      <td>${esc(r.name)}</td><td>${esc(r.method)}</td><td>${esc(r.scenario)}</td><td class="num">${r.n_drones ?? '–'}</td><td class="num">${r.rep}/${r.reps}</td>
+      <td class="muted">${esc(failDesc(r)) || '–'}</td>
+      <td class="num">${dur(r.state === 'running' ? now() - r.started : r.duration)}</td><td class="muted">${r.ended ? clock(r.ended) : ''}</td>
+      ${metricKeys.map(k => `<td class="num">${fmt(r.metrics?.[k])}</td>`).join('')}
+      <td>${r.error ? `<span class="muted" title="${esc(r.error)}">${esc(r.error.slice(0, 30))}</span> ` : ''}${r.state === 'done' && c.launch_mode === 'full' ? `<a target="_blank" href="/results/${encodeURIComponent(r.name.replace(/[^\w\-.]/g, '_'))}/trajectory.png">plot</a>` : ''}</td>
+    </tr>`).join('')}</table>
+    ${shown.length ? '' : '<p class="muted">Ninguna ejecución coincide con el filtro.</p>'}`;
+}
+
+function renderSelector() {
+  const sel = $('campaign');
+  if (!selected || !campaigns.some(c => c.id === selected))
+    selected = (campaigns.find(c => effStatus(c) === 'running') || campaigns[0] || {}).id;
+  sel.innerHTML = campaigns.map(c => { const d = c.runs.filter(r => r.state === 'done' || r.state === 'failed').length;
+    return `<option value="${esc(c.id)}" ${c.id === selected ? 'selected' : ''}>${esc(c.id)} · ${d}/${c.runs.length} · ${effStatus(c)}</option>`; }).join('');
+}
+
+async function refresh() {
+  try {
+    const [plan, camp] = await Promise.all([fetch('/api/plan').then(r => r.json()), fetch('/api/campaigns').then(r => r.json())]);
+    renderPlan(plan);
+    campaigns = camp.campaigns; staleAfter = camp.stale_after;
+    renderSelector(); renderCampaign();
+    $('updated').textContent = 'actualizado ' + new Date().toLocaleTimeString();
+  } catch (e) { $('updated').textContent = 'sin conexión con el servidor (' + e.message + ')'; }
+}
+$('campaign').onchange = e => { selected = e.target.value; renderCampaign(); };
+['fstate', 'fmethod'].forEach(id => $(id).onchange = renderCampaign);
+$('ftext').oninput = renderCampaign;
+refresh(); setInterval(refresh, 5000);
+</script>
+</body>
+</html>

@@ -33,6 +33,9 @@ __license__ = 'BSD-3-Clause'
 
 import argparse
 import importlib.util
+import json
+import random
+import re
 import signal
 import subprocess
 import sys
@@ -42,11 +45,21 @@ import time
 from dataclasses import dataclass, field, replace
 from io import StringIO
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import yaml
 
 SCRIPT_DIR = Path(__file__).parent
+
+try:  # optional live status for dashboard/server.py
+    from dashboard import run_status
+except Exception:
+    run_status = None
+
+
+def _phase(name: str) -> None:
+    if run_status is not None:
+        run_status.phase(name)
 
 
 class MissionTimeoutError(Exception):
@@ -62,25 +75,77 @@ class SimConfig:
     name: str          # unique run identifier
     world_file: Path   # passed to launch_as2.bash -w
     mission_file: Path # YAML mission file
-    # 'centralized'  → mission_executor.py  (tracks waypoints, replans on failure internally)
-    # 'decentralized' → send_mission.py     (auction-based; failure via KB topic publish)
+    # 'centralized'   → mission_executor.py  (tracks waypoints, replans on failure internally)
+    # 'decentralized' → send_mission.py      (auction-based; greedy_sequential plugin)
+    # 'cbba'          → send_mission.py      (auction-based; CBBA consensus plugin)
     mode: str = 'centralized'
     # top-level key overrides injected into the mission YAML before sending
     params: dict = field(default_factory=dict)
     # per-layer field overrides keyed by layer name (e.g. {'Area': {'streetSpacing': 2.0}})
     layer_params: dict = field(default_factory=dict)
-    # failure injection shorthand — overrides any failure_injection in the base mission YAML
+    # failure injection shorthand — overrides any failure_injection in the base mission YAML.
+    # A list of entries, one per failed drone (all injected into the same run); a bare dict
+    # (single failure) is also accepted and normalized to a one-element list.
     # centralized:   {drone: 'drone0', at_waypoint: 3}  → injected into YAML failure_injection
-    # decentralized: {drone: 'drone0', delay: 20.0}     → KB topic publish after delay seconds
-    failure: Optional[dict] = None
+    # decentralized/cbba: {drone: 'drone0', delay: 20.0} → KB topic publish after delay seconds
+    failure: Optional[List[dict]] = None
     # number of times to repeat this run; metrics are averaged with std across repetitions
     times: int = 1
-    # reinspect injection: {waypoint: 'wp_3', delay: 30.0}
-    # publishes wp_3 panelStatus anomaly to all drones' KBs after delay seconds
-    reinspect: Optional[dict] = None
+    # reinspect (panel anomaly) injection shorthand — a list of entries, one per
+    # anomaly (all injected into the same run); a bare dict is also accepted and
+    # normalized to a one-element list.
+    # centralized:   {lookback: 3, delay: 30.0}            → re-visit the last N waypoints
+    # decentralized/cbba: {waypoint: 'wp_3', delay: 30.0}  → KB topic publish after delay seconds
+    reinspect: Optional[List[dict]] = None
+    # seeded failure schedule (generate_failure_schedule.py). When set, the
+    # scheduled `failure` / `reinspect` for (mission stem, rep) replace the
+    # entry's own, so every method sees the same events in the same rep.
+    failure_schedule: Optional[Path] = None
+    # 1-based index of the first repetition (rep r of `times` uses rep + r); selects
+    # the schedule row. Only set explicitly when relaunching a failed run.
+    rep: int = 1
 
 
 DEFAULT_CONFIG_FILE = SCRIPT_DIR / 'experiments.yaml'
+
+# Modes that use send_mission.py (auction-based) rather than mission_executor.py.
+# All share the KB/monitor/path-lock architecture and differ only in the options
+# below (and the allocator plugin selected by _BEHAVIOR_CONFIG):
+#   decentralized  single-round auction (proposed method)
+#   cbba           canonical CBBA allocator, following CBBA's own route order
+#   nolock         auction without the pairwise path-lock (ablation)
+#   norecovery     auction; a failed drone's waypoints are not reassigned (lower bound)
+#   oracle         auction; Type I recovery re-plans everything left with the OR-Tools
+#                  min-max VRP (upper bound; solve time logged as `oracle solveTime`)
+_AUCTION_MODES = ('decentralized', 'cbba', 'nolock', 'norecovery', 'oracle')
+
+# Per-mode overrides for config/kb_handlers_*.py (see its "Run options" docstring)
+_KB_OPTS: dict = {
+    'decentralized': {},
+    'cbba':          {'route_order': 'allocator'},
+    'nolock':        {'path_lock': False},
+    'norecovery':    {'recovery': False},
+    'oracle':        {'recovery_allocator': 'oracle'},
+}
+KB_OPTS_FILE = SCRIPT_DIR / '.kb_handler_opts.json'
+
+# Map from mode to the behavior config file that must be loaded by the stack
+_BEHAVIOR_CONFIG: dict = {
+    'cbba':          'config/config_cbba.yaml',
+    # centralized and decentralized use the default config/config.yaml
+}
+
+
+def _as_dict_list(value) -> Optional[List[dict]]:
+    """Normalize a shorthand field (bare dict or list of dicts) to a list.
+
+    Used for both `failure` (per-drone failures) and `reinspect` (panel
+    anomalies) — either accepts a bare dict (single entry, legacy form) or a
+    list of dicts (multiple entries injected into the same run), or None/empty.
+    """
+    if not value:
+        return None
+    return list(value) if isinstance(value, list) else [value]
 
 
 def _expand_entry(entry: dict) -> List[SimConfig]:
@@ -94,7 +159,7 @@ def _expand_entry(entry: dict) -> List[SimConfig]:
     base_name = entry['name']
 
     if 'mission_dir' in entry:
-        mission_files = sorted(Path(entry['mission_dir']).glob('*.yaml'))
+        mission_files = sorted(Path(entry['mission_dir']).glob(entry.get('mission_glob', '*.yaml')))
         if not mission_files:
             print(f'[run_experiments] warning: no .yaml files found in {entry["mission_dir"]}')
         multi_files = True
@@ -130,9 +195,12 @@ def _expand_entry(entry: dict) -> List[SimConfig]:
                 mode=mode,
                 params=entry.get('params') or {},
                 layer_params=entry.get('layer_params') or {},
-                failure=entry.get('failure'),
-                reinspect=entry.get('reinspect'),
+                failure=_as_dict_list(entry.get('failure')),
+                reinspect=_as_dict_list(entry.get('reinspect')),
                 times=int(entry.get('times', 1)),
+                failure_schedule=(Path(entry['failure_schedule'])
+                                  if entry.get('failure_schedule') else None),
+                rep=int(entry.get('rep', 1)),
             ))
     return configs
 
@@ -150,11 +218,13 @@ def _parse_mission_yaml(mission_file: Path) -> dict:
 
 
 def _apply_params(payload: dict, params: dict, layer_params: dict,
-                  failure: Optional[dict], mode: str) -> dict:
+                  failure: Optional[List[dict]], mode: str,
+                  reinspect: Optional[List[dict]] = None) -> dict:
     """Return a new payload dict with all overrides merged in.
 
-    failure_injection is only written into the YAML for centralized mode;
-    decentralized failures are injected at runtime via the KB topic.
+    failure_injection and panel_failure_injection are only written into the
+    YAML for centralized mode; decentralized handling is done at runtime via
+    KB topics.
     """
     import copy
     result = copy.deepcopy(payload)
@@ -165,16 +235,51 @@ def _apply_params(payload: dict, params: dict, layer_params: dict,
             if overrides:
                 layer.update(overrides)
     if failure and mode == 'centralized':
-        drone = failure['drone']
+        # mission_executor.py checks 'delay' before 'at_progress', so a
+        # progress-based entry must not carry the injector's delay fields.
         result['failure_injection'] = {
-            drone: {k: v for k, v in failure.items() if k != 'drone'}
+            f['drone']: {k: v for k, v in f.items()
+                         if k != 'drone'
+                         and not ('at_progress' in f and k in ('delay', 'max_delay', 'min_delay'))}
+            for f in failure
         }
+    if reinspect and mode == 'centralized':
+        result['panel_failure_injection'] = [
+            {'at_progress': float(r['at_progress']), 'lookback': int(r.get('lookback', 3))}
+            if 'at_progress' in r else
+            {'delay': float(r.get('delay', 30.0)), 'lookback': int(r.get('lookback', 3))}
+            for r in reinspect
+        ]
     return result
 
 
 def _effective_payload(config: SimConfig) -> dict:
     payload = _parse_mission_yaml(SCRIPT_DIR / config.mission_file)
-    return _apply_params(payload, config.params, config.layer_params, config.failure, config.mode)
+    return _apply_params(payload, config.params, config.layer_params,
+                         config.failure, config.mode, config.reinspect)
+
+
+def _write_kb_opts(config: SimConfig, payload: dict) -> None:
+    """Point the KB handlers at this run's method and flight params.
+
+    Flight params come from the mission's first Area layer so the auction-based
+    methods fly the same height/speed/sweep as mission_executor.py.
+    """
+    area = next((l for l in payload.get('layers', []) if l.get('name') == 'Area'), {})
+    opts = {
+        'height': float(area.get('height', payload.get('takeoff_height', 2.0))),
+        'speed': float(area.get('speed', 1.0)),
+        'col_orientation': float(area.get('orientation', 90.0)),
+        'col_spacing': float(area.get('streetSpacing', 1.0)),
+        **_KB_OPTS.get(config.mode, {}),
+    }
+    KB_OPTS_FILE.write_text(json.dumps(opts))
+    print(f'  [kb] handler options: {opts}', flush=True)
+
+
+def _clear_kb_opts() -> None:
+    # Never leave simulation options behind for a later real flight.
+    KB_OPTS_FILE.unlink(missing_ok=True)
 
 
 def _drones_from_payload(payload: dict) -> List[str]:
@@ -186,13 +291,259 @@ def _failed_drone_from_payload(payload: dict) -> Optional[str]:
     return next(iter(fi)) if fi else None
 
 
+def _resolve_random_drone(failure: Optional[List[dict]],
+                          drones: List[str]) -> Optional[List[dict]]:
+    """Replace any failure['drone'] == 'random' entries with distinct random drones.
+
+    Drones already pinned by an explicit (non-random) entry are excluded from the
+    random pool so two failure entries don't collide on the same drone.
+    """
+    if not failure or not any(f.get('drone') == 'random' for f in failure):
+        return failure
+    pinned = {f['drone'] for f in failure if f.get('drone') != 'random'}
+    pool = [d for d in drones if d not in pinned]
+    resolved = []
+    for f in failure:
+        if f.get('drone') == 'random':
+            choice = random.choice(pool) if pool else random.choice(drones)
+            if choice in pool:
+                pool.remove(choice)
+            f = {**f, 'drone': choice}
+            print(f'  [failure] randomly selected drone: {choice}', flush=True)
+        resolved.append(f)
+    return resolved
+
+
+_DEFAULT_MAX_RANDOM_DELAY = 30.0
+
+
+_DEFAULT_MIN_RANDOM_DELAY = 0.0
+
+
+def _resolve_random_delay(entries: Optional[List[dict]], label: str) -> Optional[List[dict]]:
+    """Replace any entry['delay'] == 'random' with a delay drawn uniformly
+    from [min_delay, max_delay]. Shared by drone-failure entries
+    (decentralized-only delay) and reinspect/panel-anomaly entries (delay used
+    in both modes).
+
+    After resolution, 'delay' holds the concrete float (used as a minimum
+    wait before progress polling begins); 'max_delay' is kept in the entry as
+    a safety cap for the polling loop; 'min_delay' is stripped.
+    min_delay defaults to 0 and guards against a failure firing too early
+    (e.g. before the drones have even taken off).
+    """
+    if not entries or not any(e.get('delay') == 'random' for e in entries):
+        return entries
+    resolved = []
+    for e in entries:
+        if e.get('delay') == 'random':
+            min_delay = float(e.get('min_delay', _DEFAULT_MIN_RANDOM_DELAY))
+            max_delay = float(e.get('max_delay', _DEFAULT_MAX_RANDOM_DELAY))
+            if min_delay > max_delay:
+                print(f'  [{label}] WARNING: min_delay ({min_delay:.1f}s) > max_delay '
+                      f'({max_delay:.1f}s) — swapping them', flush=True)
+                min_delay, max_delay = max_delay, min_delay
+            delay = random.uniform(min_delay, max_delay)
+            e = {k: v for k, v in e.items() if k not in ('delay', 'min_delay')}
+            e['delay'] = delay
+            print(f'  [{label}] randomly selected delay: {delay:.1f}s '
+                  f'(bounded to [{min_delay:.1f}, {max_delay:.1f}]s)', flush=True)
+        resolved.append(e)
+    return resolved
+
+
+_DEFAULT_PROGRESS_RANGE = (0.2, 0.6)
+
+
+def _resolve_random_progress(entries: Optional[List[dict]], label: str) -> Optional[List[dict]]:
+    """Replace any entry['at_progress'] == 'random' with a float drawn from
+    _DEFAULT_PROGRESS_RANGE. Used by decentralized failure injection to pick
+    a random point in the mission's progress at which to inject the failure.
+    """
+    if not entries or not any(e.get('at_progress') == 'random' for e in entries):
+        return entries
+    resolved = []
+    for e in entries:
+        if e.get('at_progress') == 'random':
+            lo, hi = _DEFAULT_PROGRESS_RANGE
+            prog = random.uniform(lo, hi)
+            e = {**e, 'at_progress': prog}
+            print(f'  [{label}] randomly selected at_progress: {prog:.2f} '
+                  f'(inject when {prog:.0%} of waypoints are finished)', flush=True)
+        resolved.append(e)
+    return resolved
+
+
+# ---------------------------------------------------------------------------
+# Seeded failure schedule
+# ---------------------------------------------------------------------------
+
+# Progress-only injection: no minimum wait, and a cap far above any makespan so
+# the injector never fires on time instead of progress.
+_SCHEDULE_MAX_DELAY = 1800.0
+_schedule_cache: Dict[Path, dict] = {}
+
+
+def _load_schedule(path: Path) -> dict:
+    path = SCRIPT_DIR / path
+    if path not in _schedule_cache:
+        _schedule_cache[path] = yaml.safe_load(path.read_text())
+    return _schedule_cache[path]
+
+
+def _apply_schedule(config: SimConfig, quiet: bool = False) -> SimConfig:
+    """Replace failure/reinspect with the scheduled row for (mission stem, rep)."""
+    if config.failure_schedule is None:
+        return config
+    schedule = _load_schedule(config.failure_schedule)
+    rows = schedule['runs'].get(config.mission_file.stem)
+    if rows is None:
+        raise KeyError(f'{config.mission_file.stem} not in {config.failure_schedule}')
+    row = next((r for r in rows if int(r['rep']) == config.rep), None)
+    if row is None:
+        raise KeyError(f'rep {config.rep} of {config.mission_file.stem} not in '
+                       f'{config.failure_schedule} (has {len(rows)} reps)')
+    failure = [
+        {'drone': f['drone'], 'at_progress': float(f['at_progress']),
+         'delay': 0.0, 'max_delay': _SCHEDULE_MAX_DELAY}
+        for f in row.get('failure') or []
+    ]
+    reinspect = [
+        {'at_progress': float(r['at_progress']), 'waypoint': r['waypoint'],
+         'xyz': r.get('xyz'), 'delay': 0.0, 'lookback': int(r.get('lookback', 3))}
+        for r in row.get('reinspect') or []
+    ]
+    if not quiet:
+        print(f'  [schedule] {config.mission_file.stem} rep {config.rep}: '
+              f'{failure or "no drone failure"}  {reinspect or "no panel anomaly"}', flush=True)
+    return replace(config, failure=failure or None, reinspect=reinspect or None)
+
+
+def _resolve_run_events(config: SimConfig) -> SimConfig:
+    """Schedule first, then resolve any remaining 'random' fields (legacy entries)."""
+    config = _apply_schedule(config)
+    raw_drones = _drones_from_payload(_parse_mission_yaml(SCRIPT_DIR / config.mission_file))
+    config = replace(config, failure=_resolve_random_drone(config.failure, raw_drones))
+    config = replace(config, failure=_resolve_random_delay(config.failure, 'failure'))
+    config = replace(config, failure=_resolve_random_progress(config.failure, 'failure'))
+    config = replace(config, reinspect=_resolve_random_delay(config.reinspect, 'reinspect'))
+    config = replace(config, reinspect=_resolve_random_progress(config.reinspect, 'reinspect'))
+    return config
+
+
+def _write_events(run_dir: Path, config: SimConfig) -> None:
+    """Record the concrete events of this run next to its results (for pairing)."""
+    (run_dir / 'events.yaml').write_text(yaml.dump({
+        'mode': config.mode, 'rep': config.rep,
+        'mission': config.mission_file.stem,
+        'failure_schedule': str(config.failure_schedule) if config.failure_schedule else None,
+        'failure': config.failure or [], 'reinspect': config.reinspect or [],
+    }, default_flow_style=None, sort_keys=False))
+
+
 # ---------------------------------------------------------------------------
 # Decentralized failure injection
 # ---------------------------------------------------------------------------
 
+def _query_finished_waypoints(drone_ns: str) -> List[str]:
+    """Return wp_* IDs that have a completed goto in drone_ns's KB."""
+    result = subprocess.run(
+        ['ros2', 'service', 'call', f'/{drone_ns}/kb/query',
+         'kb_msgs/srv/Query',
+         "{patterns: ['?goto status finished', '?goto to ?p']}"],
+        capture_output=True, text=True, timeout=10.0,
+    )
+    match = re.search(r"json='(.*?)'(?:,\s*error_msg)", result.stdout, re.DOTALL)
+    if not match:
+        return []
+    try:
+        bindings = json.loads(match.group(1))
+    except json.JSONDecodeError:
+        return []
+    return [b['p'] for b in bindings if b.get('p', '').startswith('wp_')]
+
+
+def _launch_failure_injector(failures: List[dict], drones: List[str],
+                             mission_file: Optional[Path] = None,
+                             reinspect: Optional[List[dict]] = None,
+                             world_file: Optional[Path] = None) -> str:
+    """Write a JSON config and open failure_injector.py in a tmux window.
+
+    Returns the temp config path so the caller can clean it up later.
+    The window is named 'failure_injector' inside the first drone's tmux session,
+    which already has the full ROS2 environment sourced.
+    """
+    import tempfile
+    cfg: dict = {'failures': failures, 'drones': drones}
+    if mission_file is not None:
+        cfg['mission_file'] = str(SCRIPT_DIR / mission_file)
+    if reinspect:
+        cfg['reinspect'] = reinspect
+    if world_file is not None:
+        cfg['world_file'] = str(SCRIPT_DIR / world_file)
+    tmp = tempfile.NamedTemporaryFile(
+        mode='w', suffix='_fi_config.json', delete=False)
+    json.dump(cfg, tmp)
+    tmp.flush()
+    tmp.close()
+    cmd = f'python3 {SCRIPT_DIR / "failure_injector.py"} {tmp.name}'
+    subprocess.run(
+        ['tmux', 'new-window', '-d', '-t', drones[0], '-n', 'failure_injector', cmd],
+        cwd=SCRIPT_DIR,
+    )
+    print(f'  [failure] injector running in tmux {drones[0]}:failure_injector', flush=True)
+    return tmp.name
+
+
+def _stop_failure_injector(drones: List[str], config_path: str) -> None:
+    subprocess.run(
+        ['tmux', 'kill-window', '-t', f'{drones[0]}:failure_injector'],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    try:
+        Path(config_path).unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
+def _pick_random_finished_waypoint(drone_names: List[str],
+                                   max_retries: int = 3,
+                                   retry_interval: float = 5.0) -> Optional[str]:
+    """Query all drone KBs for finished panels and return one at random.
+
+    Retries up to max_retries times to handle the case where no panels are
+    finished yet at injection time.
+    """
+    for attempt in range(max_retries):
+        finished: List[str] = []
+        for ns in drone_names:
+            finished.extend(_query_finished_waypoints(ns))
+        finished = list(set(finished))
+        if finished:
+            return random.choice(finished)
+        if attempt < max_retries - 1:
+            print(f'  [reinspect] no finished panels yet, retrying in {retry_interval:.0f}s '
+                  f'(attempt {attempt + 1}/{max_retries})', flush=True)
+            time.sleep(retry_interval)
+    return None
+
+
 def _inject_reinspect_kb(waypoint_id: str, drone_names: List[str], delay: float) -> None:
-    """Publish panelStatus anomaly for waypoint_id to all drones' KBs after delay seconds."""
+    """Publish panelStatus anomaly for waypoint_id to all drones' KBs after delay seconds.
+
+    If waypoint_id is 'random', picks a panel that has already been inspected
+    (finished goto fact present in the KB) at injection time.
+    """
     time.sleep(delay)
+
+    if waypoint_id == 'random':
+        waypoint_id = _pick_random_finished_waypoint(drone_names)
+        if waypoint_id is None:
+            print('  [reinspect] WARNING: no finished panels found after retries, skipping',
+                  flush=True)
+            return
+        print(f'  [reinspect] randomly selected finished waypoint: {waypoint_id}', flush=True)
+
     fact = f'{waypoint_id} panelStatus anomaly'
     for drone_ns in drone_names:
         topic = f'/{drone_ns}/kb/add_fact'
@@ -202,19 +553,6 @@ def _inject_reinspect_kb(waypoint_id: str, drone_names: List[str], delay: float)
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
     print(f'  [reinspect] published "{fact}" to {len(drone_names)} drone KB(s)', flush=True)
-
-
-def _inject_failure_kb(drone_ns: str, delay: float) -> None:
-    """Publish droneStatus failed to the KB after `delay` seconds (daemon thread)."""
-    time.sleep(delay)
-    topic = f'/{drone_ns}/kb/add_fact'
-    fact  = f'{drone_ns} droneStatus failed'
-    subprocess.run(
-        ['ros2', 'topic', 'pub', '--once', topic, 'std_msgs/msg/String',
-         f'{{data: "{fact}"}}'],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-    )
-    print(f'  [failure] published "{fact}" to {topic}', flush=True)
 
 
 # ---------------------------------------------------------------------------
@@ -234,6 +572,10 @@ def launch_stack(config: SimConfig) -> None:
     cmd = ['bash', 'launch_as2.bash',
            '-w', str(world_file),
            '-n', ','.join(drones)]
+    # Pass the auction behavior config override when the mode requires it
+    behavior_cfg = _BEHAVIOR_CONFIG.get(config.mode)
+    if behavior_cfg:
+        cmd += ['-b', behavior_cfg]
     with open(SCRIPT_DIR / 'launch.log', 'w') as log:
         subprocess.run(cmd, cwd=SCRIPT_DIR,
                        stdin=subprocess.DEVNULL,
@@ -299,6 +641,9 @@ def run_mission_only(config: SimConfig, results_root: Path,
     run_dir = results_root / config.name
     run_dir.mkdir(parents=True, exist_ok=True)
 
+    config = _resolve_run_events(config)
+    _write_events(run_dir, config)
+
     payload = _effective_payload(config)
     with tempfile.NamedTemporaryFile(mode='w', suffix='.yaml', delete=False, dir=run_dir) as f:
         yaml.dump(payload, f, default_flow_style=False, allow_unicode=True)
@@ -309,31 +654,42 @@ def run_mission_only(config: SimConfig, results_root: Path,
         print(f'  [!] could not read uavList from {config.mission_file}', flush=True)
         return 1
 
-    failed_drone = config.failure['drone'] if config.failure else _failed_drone_from_payload(payload)
-    if failed_drone:
-        print(f'  [failure] {config.mode} injection for {failed_drone}', flush=True)
+    if config.failure:
+        failed_drones = [f['drone'] for f in config.failure]
+    else:
+        fd = _failed_drone_from_payload(payload)
+        failed_drones = [fd] if fd else []
+    if failed_drones:
+        print(f'  [failure] {config.mode} injection for {", ".join(failed_drones)}', flush=True)
 
-    if config.mode == 'decentralized' and config.failure:
-        delay = float(config.failure.get('delay', 15.0))
-        print(f'  scheduling KB failure in {delay:.1f}s ...', flush=True)
-        threading.Thread(target=_inject_failure_kb, args=(failed_drone, delay), daemon=True).start()
-
-    if config.reinspect:
-        wp    = config.reinspect['waypoint']
-        delay = float(config.reinspect.get('delay', 30.0))
-        print(f'  scheduling reinspect injection for {wp} in {delay:.1f}s ...', flush=True)
-        threading.Thread(target=_inject_reinspect_kb, args=(wp, drones, delay), daemon=True).start()
+    if config.mode in _AUCTION_MODES:
+        _write_kb_opts(config, payload)
+    fi_config_path = None
+    if config.mode in _AUCTION_MODES and (config.failure or config.reinspect):
+        fi_config_path = _launch_failure_injector(
+            config.failure or [], drones, config.mission_file,
+            reinspect=config.reinspect or [], world_file=config.world_file)
 
     script = 'mission_executor.py' if config.mode == 'centralized' else 'send_mission.py'
     print(f'  [{config.mode}] {config.mission_file.name} via {script} ...', flush=True)
+    _phase('mission')
+    cmd = ['python3', str(SCRIPT_DIR / script), tmp_path, '--use-sim-time']
+    if config.mode == 'centralized':
+        cmd.append('--use-powell')
+    elif config.mode == 'norecovery':
+        cmd += ['--stall-timeout', '20']
     try:
-        return subprocess.run(
-            ['python3', str(SCRIPT_DIR / script), tmp_path, '--use-sim-time'],
-            cwd=SCRIPT_DIR, timeout=timeout,
-        ).returncode
+        rc = subprocess.run(cmd, cwd=SCRIPT_DIR, timeout=timeout).returncode
+        if fi_config_path:
+            _stop_failure_injector(drones, fi_config_path)
+        return rc
     except subprocess.TimeoutExpired:
+        if fi_config_path:
+            _stop_failure_injector(drones, fi_config_path)
         print(f'  [!] mission timed out after {timeout:.0f}s', flush=True)
         raise MissionTimeoutError(config.name)
+    finally:
+        _clear_kb_opts()
 
 
 def reset_simulation(config: SimConfig, stack_wait: float) -> bool:
@@ -361,6 +717,9 @@ def run_one(config: SimConfig, results_root: Path, stack_wait: float,
         import shutil
         shutil.rmtree(bag_dir)  # rosbag2 won't write into a pre-existing directory
 
+    config = _resolve_run_events(config)
+    _write_events(run_dir, config)
+
     payload = _effective_payload(config)
 
     drones = _drones_from_payload(payload)
@@ -368,15 +727,20 @@ def run_one(config: SimConfig, results_root: Path, stack_wait: float,
         print(f'  [!] could not read uavList from {config.mission_file}', flush=True)
         return None
 
-    # failed_drone: prefer explicit shorthand over base YAML's failure_injection
-    failed_drone = config.failure['drone'] if config.failure else _failed_drone_from_payload(payload)
-    if failed_drone:
-        print(f'  [failure] {config.mode} failure injection for {failed_drone}', flush=True)
+    # failed_drones: prefer explicit shorthand over base YAML's failure_injection
+    if config.failure:
+        failed_drones = [f['drone'] for f in config.failure]
+    else:
+        fd = _failed_drone_from_payload(payload)
+        failed_drones = [fd] if fd else []
+    if failed_drones:
+        print(f'  [failure] {config.mode} failure injection for {", ".join(failed_drones)}', flush=True)
 
     if config.params or config.layer_params:
         print(f'  [params] overrides: {config.params or ""} layer_params: {config.layer_params or ""}', flush=True)
 
     print(f'  [{config.mode}] launching stack  ({drones}) ...', flush=True)
+    _phase('launching')
     launch_stack(config)
 
     print(f'  waiting for nodes (up to {stack_wait:.0f}s) ...', flush=True)
@@ -399,35 +763,36 @@ def run_one(config: SimConfig, results_root: Path, stack_wait: float,
     finally:
         tmp_mission.close()
 
-    if config.mode == 'decentralized' and config.failure:
-        delay = float(config.failure.get('delay', 15.0))
-        print(f'  scheduling KB failure injection for {failed_drone} in {delay:.1f}s ...', flush=True)
-        threading.Thread(
-            target=_inject_failure_kb, args=(failed_drone, delay), daemon=True
-        ).start()
-
-    if config.reinspect:
-        wp = config.reinspect['waypoint']
-        delay = float(config.reinspect.get('delay', 30.0))
-        print(f'  scheduling reinspect injection for {wp} in {delay:.1f}s ...', flush=True)
-        threading.Thread(
-            target=_inject_reinspect_kb, args=(wp, drones, delay), daemon=True
-        ).start()
+    if config.mode in _AUCTION_MODES:
+        _write_kb_opts(config, payload)
+    fi_config_path = None
+    if config.mode in _AUCTION_MODES and (config.failure or config.reinspect):
+        fi_config_path = _launch_failure_injector(
+            config.failure or [], drones, config.mission_file,
+            reinspect=config.reinspect or [], world_file=config.world_file)
 
     script = 'mission_executor.py' if config.mode == 'centralized' else 'send_mission.py'
     print(f'  running mission: {config.mission_file.name} via {script} ...', flush=True)
+    _phase('mission')
+    cmd = ['python3', str(SCRIPT_DIR / script), tmp_mission_path, '--use-sim-time']
+    if config.mode == 'centralized':
+        cmd.append('--use-powell')
+    elif config.mode == 'norecovery':
+        cmd += ['--stall-timeout', '20']
     timed_out = False
+    rc = 0
     try:
-        mission_result = subprocess.run(
-            ['python3', str(SCRIPT_DIR / script), tmp_mission_path, '--use-sim-time'],
-            cwd=SCRIPT_DIR, timeout=timeout,
-        )
-        if mission_result.returncode != 0:
+        rc = subprocess.run(cmd, cwd=SCRIPT_DIR, timeout=timeout).returncode
+        if rc != 0:
             print('  [!] mission script exited with error', flush=True)
     except subprocess.TimeoutExpired:
         timed_out = True
         print(f'  [!] mission timed out after {timeout:.0f}s', flush=True)
+    finally:
+        _clear_kb_opts()
 
+    if fi_config_path:
+        _stop_failure_injector(drones, fi_config_path)
     time.sleep(3)  # capture landing in the bag
     stop_bag(bag_proc)
     print('  stopping stack ...', flush=True)
@@ -437,10 +802,15 @@ def run_one(config: SimConfig, results_root: Path, stack_wait: float,
     if timed_out:
         # bag/stack are already cleaned up above; the caller decides whether to retry
         raise MissionTimeoutError(config.name)
+    if rc == 2:
+        # send_mission.py: every drone failed, the mission could never complete
+        print('  [!] no drone left alive — run discarded', flush=True)
+        return None
 
     # -- metrics ---------------------------------------------------------------
     print('  computing metrics ...', flush=True)
-    metrics = _compute_metrics(bag_dir, drones, run_dir, failed_drone=failed_drone)
+    _phase('metrics')
+    metrics = _compute_metrics(bag_dir, drones, run_dir, failed_drones=failed_drones)
 
     # -- plot ------------------------------------------------------------------
     print('  generating plot ...', flush=True)
@@ -466,6 +836,9 @@ def _config_to_entry(config: SimConfig) -> dict:
         entry['params'] = config.params
     if config.layer_params:
         entry['layer_params'] = config.layer_params
+    if config.failure_schedule:
+        entry['failure_schedule'] = str(config.failure_schedule)
+        entry['rep'] = config.rep
     if config.failure:
         entry['failure'] = config.failure
     if config.reinspect:
@@ -536,14 +909,14 @@ def _load_module(path: Path, name: str):
 
 
 def _compute_metrics(bag_dir: Path, drones: List[str], out_dir: Path,
-                     failed_drone: Optional[str] = None) -> dict:
-    em = _load_module(SCRIPT_DIR / 'evaluate_metrics.py', 'evaluate_metrics')
+                     failed_drones: Optional[List[str]] = None) -> dict:
+    em = _load_module(SCRIPT_DIR / 'metric_scripts' / 'evaluate_metrics.py', 'evaluate_metrics')
     records = em.read_bag(bag_dir, drones)
 
     # capture printed report to file
     buf = StringIO()
     _stdout, sys.stdout = sys.stdout, buf
-    em.print_report(records, failed_drone=failed_drone)
+    em.print_report(records, failed_drone=failed_drones)
     sys.stdout = _stdout
     report = buf.getvalue()
     (out_dir / 'metrics.txt').write_text(report)
@@ -551,16 +924,24 @@ def _compute_metrics(bag_dir: Path, drones: List[str], out_dir: Path,
 
     # extract scalar summary for comparison table
     lengths = {ns: em.path_length(r.poses) for ns, r in records.items()}
-    ttr = em.time_to_reassignment(records, failed_drone) if failed_drone else None
+    ttr = em.time_to_reassignment(records, failed_drones) if failed_drones else None
     metrics = {
         'makespan':       em.makespan(records),
-        'utilization':    em.capacity_utilization(records),
+        'utilization':    em.capacity_utilization(records, failed_drone=failed_drones or None),
         'fairness':       em.jains_fairness(list(lengths.values())),
         'convergence':    em.auction_convergence(records),
         'path_total':     sum(lengths.values()),
         'n_drones':       len(drones),
         'reassignment':   ttr,
     }
+    try:
+        cm = _load_module(SCRIPT_DIR / 'metric_scripts' / 'comm_metrics.py', 'comm_metrics')
+        comm = cm.comm_metrics(bag_dir, drones)
+        (out_dir / 'comm.yaml').write_text(
+            yaml.dump(comm, default_flow_style=False, sort_keys=False))
+        metrics.update({k: v for k, v in comm.items() if k != 'per_drone'})
+    except Exception as e:
+        print(f'  [!] comm metrics failed: {e}', flush=True)
     (out_dir / 'metrics.yaml').write_text(
         yaml.dump(metrics, default_flow_style=False, sort_keys=False, allow_unicode=True)
     )
@@ -569,7 +950,7 @@ def _compute_metrics(bag_dir: Path, drones: List[str], out_dir: Path,
 
 def _generate_plot(bag_dir: Path, drones: List[str], out_path: Path) -> None:
     try:
-        pg = _load_module(SCRIPT_DIR / 'plot_simulation_goto2.py', 'plot_goto2')
+        pg = _load_module(SCRIPT_DIR / 'metric_scripts' / 'plot_simulation_goto2.py', 'plot_goto2')
         poses, planned_paths, landed = pg.read_bag(bag_dir, drones)
         drone_starts = {
             d: poses[d][0] if poses.get(d) else (0.0, 0.0)
@@ -700,10 +1081,38 @@ def print_comparison(results: Dict[str, Optional[dict]]) -> None:
 # Assume-running batch loop
 # ---------------------------------------------------------------------------
 
+def _status_entries(configs: List[SimConfig]) -> List[dict]:
+    """One dashboard entry per run, in execution order (rep names match both loops)."""
+    entries = []
+    for config in configs:
+        try:
+            n_drones = len(_drones_from_payload(_effective_payload(config)))
+        except Exception:
+            n_drones = None
+        for r in range(config.times):
+            try:
+                ev = _apply_schedule(replace(config, rep=config.rep + r), quiet=True)
+            except Exception:
+                ev = config
+            entries.append({
+                'name': f'{config.name}_r{r + 1}' if config.times > 1 else config.name,
+                'scenario': config.name,
+                'method': config.mode,
+                'n_drones': n_drones,
+                'rep': r + 1,
+                'reps': config.times,
+                'mission_file': str(config.mission_file),
+                'failure': ev.failure,
+                'reinspect': ev.reinspect,
+                'params': config.params or None,
+            })
+    return entries
+
+
 def _run_assume_running(configs: List[SimConfig], total_runs: int,
                         results_root: Path, stack_wait: float,
                         timeout: Optional[float] = None, max_retries: int = 0,
-                        failed_path: Optional[Path] = None) -> None:
+                        failed_path: Optional[Path] = None, tracker=None) -> None:
     """Batch loop for an already-running stack: send missions, reset between runs."""
     print('[run_experiments] assume-running mode: simulation must already be up', flush=True)
     run_idx   = 0
@@ -711,7 +1120,7 @@ def _run_assume_running(configs: List[SimConfig], total_runs: int,
     for config in configs:
         for r in range(config.times):
             label = f'{config.name}_r{r + 1}' if config.times > 1 else config.name
-            flat_runs.append(replace(config, name=label))
+            flat_runs.append(replace(config, name=label, rep=config.rep + r))
 
     for i, config in enumerate(flat_runs):
         run_idx += 1
@@ -723,8 +1132,12 @@ def _run_assume_running(configs: List[SimConfig], total_runs: int,
             print(f'  [!] could not read uavList from {config.mission_file}', flush=True)
             continue
 
+        if tracker:
+            tracker.start(i)
         if not wait_for_stack(drones, timeout=stack_wait):
             print('  [!] stack not ready — skipping this run', flush=True)
+            if tracker:
+                tracker.finish(i, ok=False, error='stack not ready')
             continue
 
         rc = run_mission_only_with_retries(
@@ -732,6 +1145,9 @@ def _run_assume_running(configs: List[SimConfig], total_runs: int,
         )
         if rc is not None and rc != 0:
             print(f'  [!] mission exited with code {rc}', flush=True)
+        if tracker:
+            tracker.finish(i, ok=(rc == 0),
+                           error=None if rc == 0 else ('timeout' if rc is None else f'exit code {rc}'))
 
         is_last = (i == len(flat_runs) - 1)
         if not is_last:
@@ -783,10 +1199,39 @@ def main() -> None:
     total_runs = sum(c.times for c in configs)
     print(f'[run_experiments] loaded {len(configs)} experiment(s), {total_runs} total run(s) from {args.config.name}')
 
+    tracker = None
+    if run_status is not None:
+        tracker = run_status.open_campaign(
+            args.results_dir, args.config, _status_entries(configs),
+            mode='assume-running' if args.assume_running else 'full')
+    try:
+        _run_batch(args, configs, total_runs, tracker)
+    except BaseException as e:
+        if tracker:
+            tracker.close('interrupted' if isinstance(e, KeyboardInterrupt) else f'crashed: {e}')
+        raise
+    if tracker:
+        tracker.close('finished')
+
+
+def _run_batch(args, configs: List[SimConfig], total_runs: int, tracker) -> None:
     if args.assume_running:
         _run_assume_running(configs, total_runs, args.results_dir, args.stack_wait,
-                           args.timeout, args.max_retries, args.failed_experiments_file)
+                           args.timeout, args.max_retries, args.failed_experiments_file,
+                           tracker)
         return
+
+    def _tracked(idx: int, run_config: SimConfig) -> Optional[dict]:
+        if tracker:
+            tracker.start(idx)
+        metrics = run_one_with_retries(
+            run_config, args.results_dir, args.stack_wait,
+            args.timeout, args.max_retries, args.failed_experiments_file
+        )
+        if tracker:
+            tracker.finish(idx, ok=metrics is not None, metrics=metrics,
+                           error=None if metrics is not None else 'no metrics (stack/timeout)')
+        return metrics
 
     results = {}
     run_idx = 0
@@ -795,10 +1240,7 @@ def main() -> None:
             run_idx += 1
             print(f'\n[{run_idx}/{total_runs}] experiment: {config.name}')
             stop_stack()
-            results[config.name] = run_one_with_retries(
-                config, args.results_dir, args.stack_wait,
-                args.timeout, args.max_retries, args.failed_experiments_file
-            )
+            results[config.name] = _tracked(run_idx - 1, config)
         else:
             rep_metrics = []
             for r in range(config.times):
@@ -806,11 +1248,8 @@ def main() -> None:
                 rep_name = f'{config.name}_r{r + 1}'
                 print(f'\n[{run_idx}/{total_runs}] experiment: {config.name}  (rep {r + 1}/{config.times} → {rep_name})')
                 stop_stack()
-                rep_config = replace(config, name=rep_name, times=1)
-                rep_metrics.append(run_one_with_retries(
-                    rep_config, args.results_dir, args.stack_wait,
-                    args.timeout, args.max_retries, args.failed_experiments_file
-                ))
+                rep_config = replace(config, name=rep_name, times=1, rep=config.rep + r)
+                rep_metrics.append(_tracked(run_idx - 1, rep_config))
             results[config.name] = _aggregate_metrics(rep_metrics)
 
     print_comparison(results)

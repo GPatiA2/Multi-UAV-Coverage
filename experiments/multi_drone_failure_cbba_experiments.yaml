@@ -1,0 +1,17 @@
+runs:
+- name: multi_drone_failure
+  world_dir: config/exp_config/multi_drone_failure
+  mission_dir: missions/multi_drone_failure
+  mode: cbba
+  times: 5
+  failure:
+  - drone: random
+    at_waypoint: random   # ignored for cbba; kept for reference parity with original
+    delay: 20.0
+    at_progress: random
+    max_delay: 300.0
+  - drone: random
+    at_waypoint: random   # ignored for cbba; kept for reference parity with original
+    delay: 20.0
+    at_progress: random
+    max_delay: 300.0

@@ -31,7 +31,7 @@ __authors__ = 'Rafael Pérez Seguí'
 from swarm_pylib.swarm_algorithms_templates import DistributionAlgorithm
 import numpy as np
 from numpy import linalg as LA
-from scipy.optimize import linear_sum_assignment
+from scipy.optimize import linear_sum_assignment, minimize
 
 
 class Binpat(DistributionAlgorithm):
@@ -41,7 +41,8 @@ class Binpat(DistributionAlgorithm):
             initial_position_list: list,
             last_position_list: list,
             path_waypoints: list,
-            uavs_weight_list: list = None) -> list:
+            uavs_weight_list: list = None,
+            use_powell: bool = False) -> list:
         """ Algorithm to distribute the waypoints of the area to each UAV
         Args:
             initial_position_list (list): List of lists with x, y and height values of the initial
@@ -52,11 +53,14 @@ class Binpat(DistributionAlgorithm):
                 cover the area
             uavs_weight_list (list): List of weights for each UAV. Default 'None' is equal weights
                 for all UAVs
+            use_powell (bool): If True, optimize UAV weights with Powell's method to minimise
+                makespan (max path length across drones). Default 'False' uses fixed weights
         Returns:
             uavs_path (list): List of lists with x, y and height values of the path for each UAV
         """
         area_waypoints_uavs = Binpat.old_method(
-            initial_position_list, last_position_list, path_waypoints, uavs_weight_list)
+            initial_position_list, last_position_list, path_waypoints, uavs_weight_list,
+            use_powell)
         return area_waypoints_uavs
 
     @staticmethod
@@ -64,7 +68,8 @@ class Binpat(DistributionAlgorithm):
             initial_position_list_h: list,
             last_position_list_h: list,
             path_waypoints_h: list,
-            uavs_weight_list: list = None) -> list:
+            uavs_weight_list: list = None,
+            use_powell: bool = False) -> list:
         """ Algorithm to distribute the waypoints of the area to each UAV
         Args:
             initial_position_list (list): List of lists with x, y and height values of the initial
@@ -75,6 +80,8 @@ class Binpat(DistributionAlgorithm):
                 cover the area
             uavs_weight_list (list): List of weights for each UAV. Default 'None' is equal weights
                 for all UAVs
+            use_powell (bool): If True, optimise UAV weights with Powell's method to minimise
+                makespan (max path length across drones). Default 'False' uses fixed weights
         Returns:
             uavs_path (list): List of lists with x, y and height values of the path for each UAV
         """
@@ -83,6 +90,36 @@ class Binpat(DistributionAlgorithm):
         initial_positions_height, initial_position_list, \
         last_positions_height, last_position_list = Binpat.data_input_process(
             path_waypoints_h, initial_position_list_h, last_position_list_h)
+
+        if use_powell:
+            # Powell weight optimisation: find weights that minimise the makespan
+            # (max per-UAV path cost), starting from equal or caller-provided weights.
+            n_uavs = len(initial_position_list)
+            w0 = (np.array(uavs_weight_list, dtype=float)
+                  if uavs_weight_list is not None
+                  else np.ones(n_uavs) / n_uavs)
+
+            def objective(w: np.ndarray) -> float:
+                # Project unconstrained w onto the probability simplex: positive, sum-to-1.
+                w_norm = np.abs(w)
+                total = w_norm.sum()
+                if total == 0.0:
+                    return float('inf')
+                w_norm = w_norm / total
+                _, _, _, _, _, cost = Binpat.binpat(
+                    initial_position_list, last_position_list,
+                    path_waypoints, w_norm.tolist(), path_height)
+                # Minimise makespan: the slowest drone determines total mission time.
+                return float(np.max(cost))
+
+            result = minimize(
+                objective,
+                w0,
+                method='Powell',
+                options={'maxiter': 1000, 'ftol': 1e-4, 'xtol': 1e-4})
+
+            w_opt = np.abs(result.x)
+            uavs_weight_list = (w_opt / w_opt.sum()).tolist()
 
         assets, track_number, track_firsts, track_lasts, UAV_altitudes, final_cost = Binpat.binpat(
             initial_position_list, last_position_list, path_waypoints, uavs_weight_list, path_height)
@@ -359,12 +396,12 @@ def _test_distribute_area(
         for i, uav_pos in enumerate(initial_position_list):
             plt.plot(uav_pos[0], uav_pos[1], 'ro')
             plt.text(uav_pos[0], uav_pos[1], "UAV %d" % (i))
-        
+
         # Plot uav waypoints
         for uav_path in uavs_path:
             for waypoint in uav_path:
                 plt.plot(waypoint[0], waypoint[1], 'bo')
-        
+
         # Plot path line
         for uav_path in uavs_path:
             x = [waypoint[0] for waypoint in uav_path]

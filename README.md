@@ -6,10 +6,10 @@ Please refer to https://aerostack2.github.io/_02_examples/multirotor_simulator/p
 
 ### 1. Aerostack2
 
-This project requires Aerostack2. Build it from the CVAR-UPM fork, which includes the patches this project depends on:
+This project requires Aerostack2. Build it from the CoreSenseEU fork, which includes the patches this project depends on:
 
 ```bash
-git clone https://github.com/GPatiA2/aerostack2.git
+git clone https://github.com/CoreSenseEU/aerostack2.git
 ```
 
 Follow the build/install instructions in that repository before continuing (it requires a working ROS2 installation).
@@ -38,7 +38,7 @@ The remaining Python imports (`rclpy`, `as2_python_api`, `as2_msgs`, `geometry_m
 ### 4. Clone this repository
 
 ```bash
-git clone git@github.com:cvar-upm/project_coresense.git
+git clone git@github.com:CoreSenseEU/project_coresense.git
 ```
 
 To start using this project, please go to the root folder of the project.

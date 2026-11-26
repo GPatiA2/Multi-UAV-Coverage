@@ -1,0 +1,77 @@
+/**:
+  # Global Parameters
+  ros__parameters:
+    tf_timeout_threshold: 0.0
+
+/**:
+  # Basic Robotics Functions
+  platform:
+    ros__parameters:
+      # Brushless Crazyflie 2.1 requires explicit firmware arming via system.armed param
+      hardware_arming: true
+      # Motion Capture (external odometry)
+      external_odom: true
+      external_odom_topic: "self_localization/pose"
+      # Flow deck / Lighthouse (internal odometry)
+      # external_odom: false
+
+  # State Estimator
+  state_estimator:
+    ros__parameters:
+      # --- Indoor MOCAP ---
+      plugin_name: "mocap_pose"
+      mocap_topic: "/mocap/rigid_bodies"
+      twist_smooth_filter_cte: 0.1
+      orientation_smooth_filter_cte: 0.1
+      # --- Flow deck / Lighthouse ---
+      # plugin_name: "raw_odometry"
+
+  # Behaviors Motion
+  TakeoffBehavior:
+    ros__parameters:
+      takeoff_plugin_name: "takeoff_plugin_position"
+  LandBehavior:
+    ros__parameters:
+      land_plugin_name: "land_plugin_position"
+      land_height: -0.3
+  GoToBehavior:
+    ros__parameters:
+      go_to_plugin_name: "go_to_plugin_position"
+      go_to_threshold: 0.3  # hardware: Crazyflie oscillates ~0.24m away; 0.2m default is too tight
+  FollowPathBehavior:
+    ros__parameters:
+      follow_path_plugin_name: "follow_path_plugin_position"
+
+  # Behaviors Mission Auction
+  AuctionBehavior:
+    ros__parameters:
+      behavior_timeout: 10.0
+      plugin_name: "greedy_sequential"
+      bundle_size: 10000
+      state_component:
+        - self_localization/pose
+
+# Per-drone parameters — radio URI must match the physical Crazyflie address
+drone0:
+  platform:
+    ros__parameters:
+      uri: radio://0/80/2M/E7E7E72000
+  state_estimator:
+    ros__parameters:
+      rigid_body_name: "1"
+
+drone1:
+  platform:
+    ros__parameters:
+      uri: radio://0/80/2M/E7E7E72001
+  state_estimator:
+    ros__parameters:
+      rigid_body_name: "2"
+
+# drone2:
+#   platform:
+#     ros__parameters:
+#       uri: radio://0/80/2M/E7E7E72003
+#   state_estimator:
+#     ros__parameters:
+#       rigid_body_name: "3"

@@ -1,0 +1,10 @@
+runs:
+- name: FailRun
+  world_dir: config/exp_config/FailRun
+  mission_dir: missions/FailRun
+  mode: cbba
+  times: 5
+  failure:
+    drone: drone1
+    at_waypoint: 12   # ignored for cbba; kept for reference parity with original
+    delay: 50.0

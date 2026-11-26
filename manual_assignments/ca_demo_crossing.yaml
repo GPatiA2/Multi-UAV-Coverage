@@ -1,0 +1,98 @@
+# Assignment file: ca_demo_crossing.yaml
+# Edit assignments: move waypoint names between drone lists to reassign.
+# Waypoint coordinates are defined once under "waypoints:" — never duplicate them.
+
+takeoff_height: 1.0
+takeoff_timeout: 30.0
+mission_id: 0
+
+waypoints:
+  wp_0: {x: 0.5, y: -2}
+  wp_1: {x: -0.25, y: -2}
+  wp_2: {x: -1, y: -2}
+  wp_3: {x: -1, y: -1}
+  wp_4: {x: -0.25, y: -1}
+  wp_5: {x: 0.5, y: -1}
+  wp_6: {x: 0.5, y: 0}
+  wp_7: {x: -0.25, y: 0}
+  wp_8: {x: -1, y: 0}
+  wp_9: {x: -1, y: 1}
+  wp_10: {x: -0.25, y: 1}
+  wp_11: {x: 0.5, y: 1}
+  wp_12: {x: 0.5, y: 2}
+  wp_13: {x: -0.25, y: 2}
+  wp_14: {x: -1, y: 2}
+  wp_15: {x: -1, y: 3}
+  wp_16: {x: -0.25, y: 3}
+  wp_17: {x: 0.5, y: 3}
+  wp_18: {x: 1, y: -2}
+  wp_19: {x: 2, y: -2}
+  wp_20: {x: 2, y: -1}
+  wp_21: {x: 1, y: -1}
+  wp_22: {x: 1, y: 0}
+  wp_23: {x: 2, y: 0}
+  wp_24: {x: 2, y: 1}
+  wp_25: {x: 1, y: 1}
+  wp_26: {x: 1, y: 2}
+  wp_27: {x: 2, y: 2}
+  wp_28: {x: 2, y: 3}
+  wp_29: {x: 1, y: 3}
+  wp_30: {x: 2.5, y: -2}
+  wp_31: {x: 3, y: -2}
+  wp_32: {x: 3, y: -1}
+  wp_33: {x: 2.5, y: -1}
+  wp_34: {x: 2.5, y: 0}
+  wp_35: {x: 3, y: 0}
+  wp_36: {x: 3, y: 1}
+  wp_37: {x: 2.5, y: 1}
+  wp_38: {x: 2.5, y: 2}
+  wp_39: {x: 3, y: 2}
+  wp_40: {x: 3, y: 3}
+  wp_41: {x: 2.5, y: 3}
+
+assignments:
+  drone0:
+    - wp_0
+    - wp_1
+    - wp_2
+    - wp_3
+    - wp_4
+    - wp_5
+    - wp_8
+    - wp_9
+    - wp_13
+    - wp_14
+    - wp_15
+    - wp_16
+    - wp_18
+    - wp_21
+  drone1:
+    - wp_6
+    - wp_7
+    - wp_10
+    - wp_11
+    - wp_12
+    - wp_17
+    - wp_22
+    - wp_23
+    - wp_24
+    - wp_25
+    - wp_26
+    - wp_27
+    - wp_28
+    - wp_29
+  drone2:
+    - wp_19
+    - wp_20
+    - wp_30
+    - wp_31
+    - wp_32
+    - wp_33
+    - wp_34
+    - wp_35
+    - wp_36
+    - wp_37
+    - wp_38
+    - wp_39
+    - wp_40
+    - wp_41

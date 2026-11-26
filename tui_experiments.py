@@ -52,8 +52,173 @@ _AREA_COLORS  = ['#3498db', '#2ecc71', '#e67e22', '#9b59b6', '#e74c3c',
                  '#1abc9c', '#f39c12', '#d35400', '#8e44ad', '#16a085']
 
 
-def _show_waypoint_preview(spec: dict) -> None:
-    """Compute areas + waypoints from spec and show a matplotlib figure (blocking)."""
+def _draw_polygons_interactive(
+    x_min: float, x_max: float, y_min: float, y_max: float,
+    existing_polygons: list,
+    prefix: str = 'area',
+) -> list:
+    """Interactive matplotlib canvas for drawing inspection polygons.
+
+    Controls
+    --------
+    Left-click          — add vertex to the current (in-progress) polygon
+    Right-click  or n   — close & finish the current polygon, start a new one
+    u                   — undo the last vertex in the current polygon
+    Delete / Backspace  — discard (clear) the current in-progress polygon
+    Close window        — return all finished polygons (auto-closes any open
+                          polygon that has ≥ 3 vertices)
+
+    Returns a list in the same format that generate_mission.py expects:
+    [{'name': ..., 'vertices': [{'x': ..., 'y': ...}, ...]}, ...]
+    """
+    import numpy as np
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Polygon as MplPolygon
+
+    fig, ax = plt.subplots(figsize=(8, 8))
+    ax.set_aspect('equal')
+    ax.set_facecolor('#1a1a2e')
+    fig.patch.set_facecolor('#1a1a2e')
+
+    rect = plt.Rectangle(
+        (x_min, y_min), x_max - x_min, y_max - y_min,
+        fill=False, edgecolor='#555577', linewidth=1.5, linestyle='--',
+    )
+    ax.add_patch(rect)
+    pad = max((x_max - x_min), (y_max - y_min)) * 0.08
+    ax.set_xlim(x_min - pad, x_max + pad)
+    ax.set_ylim(y_min - pad, y_max + pad)
+    ax.tick_params(colors='#aaaaaa')
+    for spine in ax.spines.values():
+        spine.set_edgecolor('#444466')
+    ax.grid(True, color='#333355', linewidth=0.5, alpha=0.5)
+
+    # Pre-populate from existing YAML
+    finished_polys: list[dict] = []
+    for p in existing_polygons:
+        verts = [(float(v['x']), float(v['y'])) for v in p.get('vertices', [])]
+        if len(verts) >= 3:
+            finished_polys.append({
+                'name': p.get('name', f'{prefix}{len(finished_polys)}'),
+                'verts': verts,
+            })
+
+    current_verts: list[tuple[float, float]] = []
+
+    current_line,  = ax.plot([], [], color='white', marker='o', markersize=5,
+                              linewidth=1.5, zorder=4)
+    close_line,    = ax.plot([], [], color='white', linestyle='--', linewidth=1,
+                              zorder=3, alpha=0.45)
+    vertex_scatter = ax.scatter([], [], color='white', s=25, zorder=5)
+
+    finished_patches: list = []
+    finished_labels:  list = []
+
+    def _redraw_finished() -> None:
+        for obj in finished_patches:
+            obj.remove()
+        for obj in finished_labels:
+            obj.remove()
+        finished_patches.clear()
+        finished_labels.clear()
+        for i, poly in enumerate(finished_polys):
+            color = _AREA_COLORS[i % len(_AREA_COLORS)]
+            patch = MplPolygon(
+                poly['verts'], closed=True,
+                facecolor=color + '33', edgecolor=color, linewidth=1.5,
+            )
+            ax.add_patch(patch)
+            finished_patches.append(patch)
+            cx = sum(v[0] for v in poly['verts']) / len(poly['verts'])
+            cy = sum(v[1] for v in poly['verts']) / len(poly['verts'])
+            lbl = ax.text(cx, cy, poly['name'], color='white', fontsize=9,
+                          ha='center', va='center', alpha=0.9)
+            finished_labels.append(lbl)
+
+    def _redraw_current() -> None:
+        if current_verts:
+            xs = [v[0] for v in current_verts]
+            ys = [v[1] for v in current_verts]
+            current_line.set_data(xs, ys)
+            vertex_scatter.set_offsets(list(zip(xs, ys)))
+            if len(current_verts) >= 2:
+                close_line.set_data([xs[-1], xs[0]], [ys[-1], ys[0]])
+            else:
+                close_line.set_data([], [])
+        else:
+            current_line.set_data([], [])
+            close_line.set_data([], [])
+            vertex_scatter.set_offsets(np.empty((0, 2)))
+        _update_title()
+        fig.canvas.draw_idle()
+
+    def _update_title() -> None:
+        n_done = len(finished_polys)
+        n_cur  = len(current_verts)
+        ax.set_title(
+            f'{n_done} polygon(s) finished  |  current: {n_cur} vert(s)\n'
+            'LClick=vertex  RClick/n=finish  u=undo  Del=discard current  '
+            'Close window=done',
+            color='white', fontsize=9,
+        )
+
+    def _finish_polygon() -> None:
+        if len(current_verts) >= 3:
+            name = f'{prefix}{len(finished_polys)}'
+            finished_polys.append({'name': name, 'verts': list(current_verts)})
+            current_verts.clear()
+            _redraw_finished()
+        else:
+            current_verts.clear()
+        _redraw_current()
+
+    def _on_click(event) -> None:
+        if event.inaxes != ax or event.xdata is None:
+            return
+        if event.button == 1:
+            current_verts.append((round(float(event.xdata), 3), round(float(event.ydata), 3)))
+            _redraw_current()
+        elif event.button == 3:
+            _finish_polygon()
+
+    def _on_key(event) -> None:
+        key = (event.key or '').lower()
+        if key == 'n':
+            _finish_polygon()
+        elif key == 'u' and current_verts:
+            current_verts.pop()
+            _redraw_current()
+        elif key in ('delete', 'backspace'):
+            current_verts.clear()
+            _redraw_current()
+
+    _redraw_finished()
+    _update_title()
+    fig.canvas.mpl_connect('button_press_event', _on_click)
+    fig.canvas.mpl_connect('key_press_event',    _on_key)
+    plt.tight_layout()
+    plt.show()
+
+    if len(current_verts) >= 3:
+        finished_polys.append({
+            'name': f'{prefix}{len(finished_polys)}',
+            'verts': list(current_verts),
+        })
+
+    return [
+        {'name': p['name'],
+         'vertices': [{'x': v[0], 'y': v[1]} for v in p['verts']]}
+        for p in finished_polys
+    ]
+
+
+def _show_waypoint_preview(spec: dict, filter_collinear: bool = False) -> None:
+    """Compute the real per-drone flight plan via MissionInterpreter.planner() —
+    the same function mission_executor.py / send_mission.py call at runtime —
+    and show it in a matplotlib figure (blocking). This mirrors the binpat
+    area-partitioning and collinear filtering that the live mission applies,
+    so the preview matches what actually gets published.
+    """
     import importlib.util, matplotlib.pyplot as plt
     from matplotlib.patches import Polygon as MplPolygon
     from matplotlib.collections import PatchCollection
@@ -67,7 +232,11 @@ def _show_waypoint_preview(spec: dict) -> None:
 
     gm = _load('generate_mission')
 
-    arena_half     = float(spec.get('arena', {}).get('half', 10.0))
+    if str(SCRIPT_DIR) not in sys.path:
+        sys.path.insert(0, str(SCRIPT_DIR))
+    from as2_interface.mission_manager import MissionInterpreter
+
+    x_min, x_max, y_min, y_max = gm._resolve_arena_bounds(spec.get('arena', {}))
     area_cfg       = spec.get('areas', {})
     layout         = area_cfg.get('layout', 'grid_areas')
     prefix         = area_cfg.get('prefix', 'area')
@@ -75,31 +244,59 @@ def _show_waypoint_preview(spec: dict) -> None:
     street_spacing = float(world_cfg.get('street_spacing', 1.0))
     wp_space       = float(world_cfg.get('wp_space', 1.0))
     cov_height     = float(world_cfg.get('height', 5.0))
+    cov_speed      = float(world_cfg.get('speed', 2.0))
     orient_raw     = world_cfg.get('orientation')
     orientation    = float(orient_raw) if orient_raw is not None else None
     n_drones       = int(spec.get('drones', {}).get('count', 1))
     start_cfg      = spec.get('drones', {}).get('start', {})
+    takeoff_height = float(spec.get('mission', {}).get('takeoff_height', 1.0))
 
     if layout == 'grid_areas':
         areas = gm.generate_grid_areas(
             rows=int(area_cfg.get('rows', 2)), cols=int(area_cfg.get('cols', 3)),
-            arena_half=arena_half, prefix=prefix)
+            prefix=prefix, x_min=x_min, x_max=x_max, y_min=y_min, y_max=y_max)
     elif layout == 'strip_areas':
         areas = gm.generate_strip_areas(
             count=int(area_cfg.get('count', 3)), axis=area_cfg.get('axis', 'y'),
-            arena_half=arena_half, prefix=prefix)
+            prefix=prefix, x_min=x_min, x_max=x_max, y_min=y_min, y_max=y_max)
     elif layout == 'custom':
         areas = gm.generate_custom_areas(area_cfg.get('polygons', []))
     else:
         areas = []
 
-    waypoints = gm.waypoints_for_areas(areas, cov_height, street_spacing, wp_space, orientation)
-
     if start_cfg.get('strategy') == 'custom' and start_cfg.get('positions'):
         drone_pos = [(float(p[0]), float(p[1])) for p in start_cfg['positions'][:n_drones]]
     else:
-        x_start = float(start_cfg.get('x', -arena_half))
-        drone_pos = gm.place_left_edge(n_drones, arena_half, x_start)
+        x_start = float(start_cfg.get('x', x_min))
+        drone_pos = gm.place_left_edge(n_drones, y_min, y_max, x_start)
+
+    # Build the exact mission dict generate_mission.py would write, then run it
+    # through the real planner — same uavList/area-split (binpat) + collinear
+    # filtering that mission_executor.py / send_mission.py apply at runtime.
+    drone_names = [f'drone{i}' for i in range(n_drones)]
+    mission_info = gm.build_mission_yaml(
+        spec.get('name', 'preview'), drone_names, areas, takeoff_height,
+        cov_height, cov_speed, street_spacing, wp_space, orientation)
+
+    # Approximate each drone's pose once airborne: same x/y as its spawn point,
+    # at coverage height — matching what read_initial_positions() sees at runtime.
+    initial_positions = {
+        name: [x, y, takeoff_height] for name, (x, y) in zip(drone_names, drone_pos)
+    }
+
+    _, mission = MissionInterpreter.planner(
+        0, mission_info,
+        use_cartesian_coordinates=mission_info['use_cartesian_coordinates'],
+        initial_positions=initial_positions,
+        max_wp_distance=mission_info['max_wp_distance'],
+        filter_collinear=filter_collinear)
+
+    drone_waypoints = {
+        name: [pt for leg in mission.get(name, []) if leg['name'] != 'LandPoint'
+               for pt in leg['values']]
+        for name in drone_names
+    }
+    waypoints = [pt for wps in drone_waypoints.values() for pt in wps]
 
     fig, ax = plt.subplots(figsize=(8, 8))
     ax.set_aspect('equal')
@@ -107,7 +304,7 @@ def _show_waypoint_preview(spec: dict) -> None:
     fig.patch.set_facecolor('#1a1a2e')
 
     # arena boundary
-    rect = plt.Rectangle((-arena_half, -arena_half), 2 * arena_half, 2 * arena_half,
+    rect = plt.Rectangle((x_min, y_min), x_max - x_min, y_max - y_min,
                           fill=False, edgecolor='#555577', linewidth=1.5, linestyle='--')
     ax.add_patch(rect)
 
@@ -123,25 +320,31 @@ def _show_waypoint_preview(spec: dict) -> None:
         ax.text(cx, cy, area['name'], color='white', fontsize=7,
                 ha='center', va='center', alpha=0.7)
 
-    # waypoints
-    if waypoints:
-        xs = [w[0] for w in waypoints]
-        ys = [w[1] for w in waypoints]
-        ax.scatter(xs, ys, s=12, color='#f1c40f', zorder=3, alpha=0.85, label=f'{len(waypoints)} waypoints')
+    # waypoints — colored per drone, matching the binpat-partitioned sub-area
+    # each drone actually flies (mirrors utils/waypoint_markers.py's coloring)
+    for i, name in enumerate(drone_names):
+        wps = drone_waypoints.get(name, [])
+        if not wps:
+            continue
+        color = _DRONE_COLORS[i % len(_DRONE_COLORS)]
+        ax.scatter([w[0] for w in wps], [w[1] for w in wps], s=12, color=color,
+                   zorder=3, alpha=0.85, label=f'{name} ({len(wps)} wps)')
 
     # drone starting positions
     for i, (dx, dy) in enumerate(drone_pos):
         color = _DRONE_COLORS[i % len(_DRONE_COLORS)]
-        ax.plot(dx, dy, marker='^', markersize=10, color=color, zorder=5,
-                label=f'drone{i}')
+        ax.plot(dx, dy, marker='^', markersize=10, color=color, zorder=5)
 
-    ax.set_xlim(-arena_half * 1.1, arena_half * 1.1)
-    ax.set_ylim(-arena_half * 1.1, arena_half * 1.1)
+    pad_x = (x_max - x_min) * 0.1
+    pad_y = (y_max - y_min) * 0.1
+    ax.set_xlim(x_min - pad_x, x_max + pad_x)
+    ax.set_ylim(y_min - pad_y, y_max + pad_y)
     ax.tick_params(colors='#aaaaaa')
     for spine in ax.spines.values():
         spine.set_edgecolor('#444466')
     ax.set_title(f"{spec.get('name', 'preview')} — {len(areas)} areas, "
-                 f"{len(waypoints)} wps, {n_drones} drones",
+                 f"{len(waypoints)} wps, {n_drones} drones, "
+                 f"filter_collinear={filter_collinear}",
                  color='white', fontsize=11)
     ax.legend(loc='upper right', fontsize=8, facecolor='#2a2a4e', labelcolor='white',
               framealpha=0.8)
@@ -215,18 +418,275 @@ def _parse_sweep_values(s: str) -> list:
 
 _SWEEP_PARAMS: list[tuple[str, str]] = [
     ('drones.count — number of drones',       'drones.count'),
-    ('arena.half — arena half-size (m)',       'arena.half'),
-    ('world.street_spacing — lane width (m)',  'world.street_spacing'),
-    ('world.wp_space — waypoint spacing (m)',  'world.wp_space'),
-    ('world.height — coverage height (m)',     'world.height'),
-    ('world.speed — coverage speed (m/s)',     'world.speed'),
-    ('world.orientation — sweep angle (°)',    'world.orientation'),
-    ('areas.rows — grid rows',                 'areas.rows'),
-    ('areas.cols — grid cols',                 'areas.cols'),
-    ('areas.count — strip count',              'areas.count'),
-    ('mission.takeoff_height — takeoff (m)',   'mission.takeoff_height'),
-    ('experiment.times — repetitions',         'experiment.times'),
+    ('arena.x_min — arena X lower bound (m)', 'arena.x_min'),
+    ('arena.x_max — arena X upper bound (m)', 'arena.x_max'),
+    ('arena.y_min — arena Y lower bound (m)', 'arena.y_min'),
+    ('arena.y_max — arena Y upper bound (m)', 'arena.y_max'),
+    ('world.street_spacing — lane width (m)', 'world.street_spacing'),
+    ('world.wp_space — waypoint spacing (m)', 'world.wp_space'),
+    ('world.height — coverage height (m)',    'world.height'),
+    ('world.speed — coverage speed (m/s)',    'world.speed'),
+    ('world.orientation — sweep angle (°)',   'world.orientation'),
+    ('areas.rows — grid rows',                'areas.rows'),
+    ('areas.cols — grid cols',                'areas.cols'),
+    ('areas.count — strip count',             'areas.count'),
+    ('mission.takeoff_height — takeoff (m)',  'mission.takeoff_height'),
+    ('experiment.times — repetitions',        'experiment.times'),
 ]
+
+
+def _as_dict_list(value) -> list[dict]:
+    """Normalize a shorthand field (bare dict or list of dicts) to a list.
+
+    Used for both `failure` (per-drone failures) and `reinspect` (panel
+    anomalies) — either can be a bare dict (single entry, legacy form) or a
+    list of dicts (multiple entries injected into the same run).
+    """
+    if not value:
+        return []
+    return list(value) if isinstance(value, list) else [value]
+
+
+def _collect_failure_rows(screen) -> list[dict]:
+    """Read every FailureRow mounted on `screen` into a list of failure dicts,
+    skipping rows left with no drone name."""
+    failures = []
+    for row in screen.query(FailureRow):
+        drone_inp        = row.query_one('.failure-drone', Input)
+        drone_random     = row.query_one('.failure-drone-random', Checkbox)
+        wp_inp           = row.query_one('.failure-wp', Input)
+        wp_random        = row.query_one('.failure-wp-random', Checkbox)
+        delay_inp        = row.query_one('.failure-delay', Input)
+        delay_random     = row.query_one('.failure-delay-random', Checkbox)
+        min_delay_inp    = row.query_one('.failure-min-delay', Input)
+        max_delay_inp    = row.query_one('.failure-max-delay', Input)
+
+        drone = 'random' if drone_random.value else drone_inp.value.strip()
+        if not drone:
+            continue
+        f: dict = {'drone': drone}
+
+        if wp_random.value:
+            f['at_waypoint'] = 'random'
+        else:
+            wp_s = wp_inp.value.strip()
+            if wp_s:
+                try:
+                    f['at_waypoint'] = int(wp_s)
+                except ValueError:
+                    pass
+
+        if delay_random.value:
+            f['delay'] = 'random'
+            mn_s = min_delay_inp.value.strip()
+            if mn_s:
+                try:
+                    f['min_delay'] = float(mn_s)
+                except ValueError:
+                    pass
+            md_s = max_delay_inp.value.strip()
+            if md_s:
+                try:
+                    f['max_delay'] = float(md_s)
+                except ValueError:
+                    pass
+        else:
+            dl_s = delay_inp.value.strip()
+            if dl_s:
+                try:
+                    f['delay'] = float(dl_s)
+                except ValueError:
+                    pass
+
+        failures.append(f)
+    return failures
+
+
+class FailureRow(Vertical):
+    """One drone-failure entry: drone namespace (fixed or random) + at_waypoint
+    (fixed or random, centralized) + delay (fixed or random, decentralized) +
+    remove button. Several rows can be stacked to inject multiple failures
+    (same or different drones) into a single run.
+
+    Random at_waypoint is bounded automatically (mission_executor.py picks it
+    from the drone's real waypoint count at runtime). Random delay has no such
+    natural bound — min/max delay fields cap it so a randomly-drawn delay
+    can't fire too early (before takeoff) or too late (after the mission has
+    already finished).
+    """
+
+    def __init__(self, drone: str = '', at_waypoint: str = '', delay: str = '',
+                min_delay: str = '', max_delay: str = '') -> None:
+        super().__init__(classes='failure-row')
+        self._drone = drone
+        self._at_waypoint = at_waypoint
+        self._delay = delay
+        self._min_delay = min_delay
+        self._max_delay = max_delay
+
+    def compose(self) -> ComposeResult:
+        is_drone_random = self._drone == 'random'
+        is_wp_random    = self._at_waypoint == 'random'
+        is_delay_random = self._delay == 'random'
+
+        with Horizontal(classes='failure-row-line'):
+            yield Input(
+                '' if is_drone_random else self._drone, placeholder='drone0',
+                classes='failure-drone', disabled=is_drone_random,
+            )
+            yield Checkbox('Random', is_drone_random, classes='failure-drone-random')
+            yield Button('✕', classes='failure-rm', variant='error')
+
+        with Horizontal(classes='failure-row-line'):
+            yield Input(
+                '' if is_wp_random else self._at_waypoint, placeholder='at_waypoint',
+                classes='failure-wp', disabled=is_wp_random,
+            )
+            yield Checkbox('Random', is_wp_random, classes='failure-wp-random')
+
+        with Horizontal(classes='failure-row-line'):
+            yield Input(
+                '' if is_delay_random else self._delay, placeholder='delay s',
+                classes='failure-delay', disabled=is_delay_random,
+            )
+            yield Checkbox('Random', is_delay_random, classes='failure-delay-random')
+            yield Input(
+                self._min_delay, placeholder='min delay s',
+                classes='failure-min-delay', disabled=not is_delay_random,
+            )
+            yield Input(
+                self._max_delay, placeholder='max delay s',
+                classes='failure-max-delay', disabled=not is_delay_random,
+            )
+
+    @on(Checkbox.Changed, '.failure-drone-random')
+    def _toggle_drone_random(self, event: Checkbox.Changed) -> None:
+        inp = self.query_one('.failure-drone', Input)
+        inp.disabled = event.value
+        if event.value:
+            inp.value = ''
+
+    @on(Checkbox.Changed, '.failure-wp-random')
+    def _toggle_wp_random(self, event: Checkbox.Changed) -> None:
+        inp = self.query_one('.failure-wp', Input)
+        inp.disabled = event.value
+        if event.value:
+            inp.value = ''
+
+    @on(Checkbox.Changed, '.failure-delay-random')
+    def _toggle_delay_random(self, event: Checkbox.Changed) -> None:
+        inp = self.query_one('.failure-delay', Input)
+        inp.disabled = event.value
+        if event.value:
+            inp.value = ''
+        self.query_one('.failure-min-delay', Input).disabled = not event.value
+        self.query_one('.failure-max-delay', Input).disabled = not event.value
+
+
+def _collect_reinspect_rows(screen) -> list[dict]:
+    """Read every ReinspectRow mounted on `screen` into a list of reinspect
+    dicts, skipping rows left with no waypoint ID."""
+    reinspects = []
+    for row in screen.query(ReinspectRow):
+        wp_inp        = row.query_one('.reinspect-wp', Input)
+        wp_random     = row.query_one('.reinspect-wp-random', Checkbox)
+        delay_inp     = row.query_one('.reinspect-delay', Input)
+        delay_random  = row.query_one('.reinspect-delay-random', Checkbox)
+        min_delay_inp = row.query_one('.reinspect-min-delay', Input)
+        max_delay_inp = row.query_one('.reinspect-max-delay', Input)
+
+        waypoint = 'random' if wp_random.value else wp_inp.value.strip()
+        if not waypoint:
+            continue
+        r: dict = {'waypoint': waypoint}
+
+        if delay_random.value:
+            r['delay'] = 'random'
+            mn_s = min_delay_inp.value.strip()
+            if mn_s:
+                try:
+                    r['min_delay'] = float(mn_s)
+                except ValueError:
+                    pass
+            md_s = max_delay_inp.value.strip()
+            if md_s:
+                try:
+                    r['max_delay'] = float(md_s)
+                except ValueError:
+                    pass
+        else:
+            dl_s = delay_inp.value.strip()
+            if dl_s:
+                try:
+                    r['delay'] = float(dl_s)
+                except ValueError:
+                    pass
+
+        reinspects.append(r)
+    return reinspects
+
+
+class ReinspectRow(Vertical):
+    """One panel re-inspection anomaly: waypoint ID (fixed or random) + delay
+    (fixed or random, bounded by max_delay) + remove button. Several rows can
+    be stacked to inject multiple anomalies into a single run.
+
+    Random delay has no natural bound (unlike a random waypoint index, which
+    mission_executor.py can cap to the real waypoint count) — min/max delay
+    fields cap it so a randomly-drawn delay can't fire too early or land
+    after the mission has already finished.
+    """
+
+    def __init__(self, waypoint: str = '', delay: str = '',
+                min_delay: str = '', max_delay: str = '') -> None:
+        super().__init__(classes='reinspect-row')
+        self._waypoint = waypoint
+        self._delay = delay
+        self._min_delay = min_delay
+        self._max_delay = max_delay
+
+    def compose(self) -> ComposeResult:
+        is_wp_random    = self._waypoint == 'random'
+        is_delay_random = self._delay == 'random'
+
+        with Horizontal(classes='reinspect-row-line'):
+            yield Input(
+                '' if is_wp_random else self._waypoint, placeholder='wp_3',
+                classes='reinspect-wp', disabled=is_wp_random,
+            )
+            yield Checkbox('Random', is_wp_random, classes='reinspect-wp-random')
+            yield Button('✕', classes='reinspect-rm', variant='error')
+
+        with Horizontal(classes='reinspect-row-line'):
+            yield Input(
+                '' if is_delay_random else self._delay, placeholder='delay s',
+                classes='reinspect-delay', disabled=is_delay_random,
+            )
+            yield Checkbox('Random', is_delay_random, classes='reinspect-delay-random')
+            yield Input(
+                self._min_delay, placeholder='min delay s',
+                classes='reinspect-min-delay', disabled=not is_delay_random,
+            )
+            yield Input(
+                self._max_delay, placeholder='max delay s',
+                classes='reinspect-max-delay', disabled=not is_delay_random,
+            )
+
+    @on(Checkbox.Changed, '.reinspect-wp-random')
+    def _toggle_wp_random(self, event: Checkbox.Changed) -> None:
+        inp = self.query_one('.reinspect-wp', Input)
+        inp.disabled = event.value
+        if event.value:
+            inp.value = ''
+
+    @on(Checkbox.Changed, '.reinspect-delay-random')
+    def _toggle_delay_random(self, event: Checkbox.Changed) -> None:
+        inp = self.query_one('.reinspect-delay', Input)
+        inp.disabled = event.value
+        if event.value:
+            inp.value = ''
+        self.query_one('.reinspect-min-delay', Input).disabled = not event.value
+        self.query_one('.reinspect-max-delay', Input).disabled = not event.value
 
 
 class SweepAxisRow(Horizontal):
@@ -255,10 +715,20 @@ class CommandModal(ModalScreen):
     def __init__(self, cmd: list[str]) -> None:
         super().__init__()
         self._base_cmd = [a for a in cmd if a != '--assume-running']
-        self._update_cmd(assume_running=False)
+        self._assume_running = False
+        self._timeout = ''
+        self._max_retries = ''
+        self._update_cmd()
 
-    def _update_cmd(self, assume_running: bool) -> None:
-        self._cmd_list = self._base_cmd + (['--assume-running'] if assume_running else [])
+    def _update_cmd(self) -> None:
+        extra: list[str] = []
+        if self._assume_running:
+            extra += ['--assume-running']
+        if self._timeout.strip():
+            extra += ['--timeout', self._timeout.strip()]
+        if self._max_retries.strip():
+            extra += ['--max-retries', self._max_retries.strip()]
+        self._cmd_list = self._base_cmd + extra
         self._cmd_str = ' '.join(
             str(Path(p).relative_to(SCRIPT_DIR)) if Path(p).is_absolute()
             and Path(p).is_relative_to(SCRIPT_DIR) else p
@@ -269,6 +739,13 @@ class CommandModal(ModalScreen):
         with Vertical(id='cmd-dialog'):
             yield Static('Run experiments', id='cmd-title')
             yield Checkbox('Simulation already running (--assume-running)', id='chk-assume')
+            with Horizontal(id='cmd-timeout-row'):
+                with Vertical():
+                    yield Label('Mission timeout (s)', classes='field-label')
+                    yield Input(placeholder='none', id='inp-cmd-timeout')
+                with Vertical():
+                    yield Label('Max retries', classes='field-label')
+                    yield Input(placeholder='0', id='inp-cmd-retries')
             yield Static('Command:', id='cmd-hint')
             yield Static(self._cmd_str, id='cmd-text')
             with Horizontal(id='cmd-buttons'):
@@ -278,7 +755,20 @@ class CommandModal(ModalScreen):
 
     @on(Checkbox.Changed, '#chk-assume')
     def _toggle_assume(self, event: Checkbox.Changed) -> None:
-        self._update_cmd(assume_running=event.value)
+        self._assume_running = event.value
+        self._update_cmd()
+        self.query_one('#cmd-text', Static).update(self._cmd_str)
+
+    @on(Input.Changed, '#inp-cmd-timeout')
+    def _on_timeout_changed(self, event: Input.Changed) -> None:
+        self._timeout = event.value
+        self._update_cmd()
+        self.query_one('#cmd-text', Static).update(self._cmd_str)
+
+    @on(Input.Changed, '#inp-cmd-retries')
+    def _on_retries_changed(self, event: Input.Changed) -> None:
+        self._max_retries = event.value
+        self._update_cmd()
         self.query_one('#cmd-text', Static).update(self._cmd_str)
 
     @on(Button.Pressed, '#btn-cmd-run')
@@ -530,8 +1020,19 @@ class EditSpecScreen(Screen):
         world   = s.get('world',   {})
         output  = s.get('output',  {})
         exp     = s.get('experiment', {})
-        failure  = exp.get('failure', {})
-        reinspect = exp.get('reinspect', {})
+        failures   = _as_dict_list(exp.get('failure'))
+        reinspects = _as_dict_list(exp.get('reinspect'))
+
+        # Pre-fill bounds — handle legacy `half` key for existing spec files
+        if 'x_min' in arena or 'x_max' in arena or 'y_min' in arena or 'y_max' in arena:
+            _xmin = float(arena.get('x_min', -10.0))
+            _xmax = float(arena.get('x_max',  10.0))
+            _ymin = float(arena.get('y_min', -10.0))
+            _ymax = float(arena.get('y_max',  10.0))
+        else:
+            _half = float(arena.get('half', 10.0))
+            _xmin, _xmax, _ymin, _ymax = -_half, _half, -_half, _half
+
         yield Header()
         with VerticalScroll(id='edit-scroll'):
 
@@ -539,8 +1040,21 @@ class EditSpecScreen(Screen):
             yield Label('Run name', classes='field-label')
             yield Input(s.get('name', ''), placeholder='my_coverage_run', id='inp-name')
 
-            yield Label('Arena half-size (m)', classes='field-label')
-            yield Input(str(arena.get('half', 10.0)), placeholder='10.0', id='inp-arena-half')
+            yield Label('Arena bounds (m)', classes='field-label')
+            with Horizontal(id='arena-x-row'):
+                with Vertical():
+                    yield Label('X min', classes='field-label')
+                    yield Input(str(_xmin), placeholder='-10.0', id='inp-arena-xmin')
+                with Vertical():
+                    yield Label('X max', classes='field-label')
+                    yield Input(str(_xmax), placeholder='10.0', id='inp-arena-xmax')
+            with Horizontal(id='arena-y-row'):
+                with Vertical():
+                    yield Label('Y min', classes='field-label')
+                    yield Input(str(_ymin), placeholder='-10.0', id='inp-arena-ymin')
+                with Vertical():
+                    yield Label('Y max', classes='field-label')
+                    yield Input(str(_ymax), placeholder='10.0', id='inp-arena-ymax')
 
             yield Rule()
 
@@ -599,8 +1113,10 @@ class EditSpecScreen(Screen):
                                      value=areas.get('axis', 'y'), id='sel-axis')
 
             with Vertical(id='layout-custom'):
-                yield Label('Custom polygons (YAML list of {name, vertices: [{x,y}]})',
-                            classes='field-label')
+                with Horizontal(id='polygon-toolbar'):
+                    yield Label('Custom polygons (YAML list of {name, vertices: [{x,y}]})',
+                                classes='field-label')
+                    yield Button('Draw Polygons', id='btn-draw-polygons', variant='default')
                 poly_text = (yaml.dump(areas['polygons'], default_flow_style=False)
                              if 'polygons' in areas else '')
                 yield TextArea(poly_text, id='ta-polygons', language='yaml')
@@ -665,34 +1181,47 @@ class EditSpecScreen(Screen):
                                    id='chk-central')
                     yield Checkbox('decentralized', 'decentralized' in active_modes,
                                    id='chk-decentral')
+                    yield Checkbox('cbba',          'cbba'          in active_modes,
+                                   id='chk-cbba')
 
                 yield Label('Repetitions (times)', classes='field-label')
                 yield Input(str(exp.get('times', 1)), placeholder='1', id='inp-times')
 
-                with Collapsible(title='Failure injection', collapsed=not failure):
-                    yield Label('Drone namespace', classes='field-label')
-                    yield Input(failure.get('drone', ''), placeholder='drone0',
-                                id='inp-fail-drone')
-                    with Horizontal():
-                        with Vertical():
-                            yield Label('at_waypoint (centralized)', classes='field-label')
-                            yield Input(str(failure.get('at_waypoint', '')),
-                                        placeholder='3', id='inp-fail-wp')
-                        with Vertical():
-                            yield Label('delay s (decentralized)', classes='field-label')
-                            yield Input(str(failure.get('delay', '')),
-                                        placeholder='20.0', id='inp-fail-delay')
+                with Collapsible(title='Failure injection', collapsed=False):
+                    yield Button('+ Add failure', id='btn-add-failure', variant='default')
+                    yield Label(
+                        'One row per drone failure — all rows are injected into this run '
+                        '(same or different drones). at_waypoint is used centralized, '
+                        'delay is used decentralized.',
+                        classes='field-label',
+                    )
+                    with Vertical(id='failure-rows'):
+                        for f in failures:
+                            yield FailureRow(
+                                drone=f.get('drone', ''),
+                                at_waypoint=str(f['at_waypoint']) if f.get('at_waypoint') is not None else '',
+                                delay=str(f['delay']) if f.get('delay') is not None else '',
+                                min_delay=str(f['min_delay']) if f.get('min_delay') is not None else '',
+                                max_delay=str(f['max_delay']) if f.get('max_delay') is not None else '',
+                            )
 
-                with Collapsible(title='Re-inspection anomaly', collapsed=not reinspect):
-                    with Horizontal():
-                        with Vertical():
-                            yield Label('Waypoint ID', classes='field-label')
-                            yield Input(reinspect.get('waypoint', ''),
-                                        placeholder='wp_3', id='inp-ri-wp')
-                        with Vertical():
-                            yield Label('Delay (s)', classes='field-label')
-                            yield Input(str(reinspect.get('delay', '')),
-                                        placeholder='45.0', id='inp-ri-delay')
+                with Collapsible(title='Re-inspection anomaly', collapsed=False):
+                    yield Button('+ Add re-inspection', id='btn-add-reinspect', variant='default')
+                    yield Label(
+                        'One row per panel anomaly — all rows are injected into this run. '
+                        'delay is used both centralized and decentralized; waypoint ID is '
+                        'only used decentralized (centralized re-visits the most recently '
+                        'visited waypoints instead).',
+                        classes='field-label',
+                    )
+                    with Vertical(id='reinspect-rows'):
+                        for r in reinspects:
+                            yield ReinspectRow(
+                                waypoint=r.get('waypoint', ''),
+                                delay=str(r['delay']) if r.get('delay') is not None else '',
+                                min_delay=str(r['min_delay']) if r.get('min_delay') is not None else '',
+                                max_delay=str(r['max_delay']) if r.get('max_delay') is not None else '',
+                            )
 
             # ── sweep ─────────────────────────────────────────────────────
             sweep_data = s.get('sweep', [])
@@ -744,6 +1273,50 @@ class EditSpecScreen(Screen):
     def _layout_changed(self) -> None:
         self._update_layout_visibility()
 
+    @on(Button.Pressed, '#btn-draw-polygons')
+    def _draw_polygons(self) -> None:
+        x_min = self._float('#inp-arena-xmin', -10.0)
+        x_max = self._float('#inp-arena-xmax',  10.0)
+        y_min = self._float('#inp-arena-ymin', -10.0)
+        y_max = self._float('#inp-arena-ymax',  10.0)
+        prefix = self._f('#inp-prefix') or 'area'
+
+        existing: list = []
+        ta = self.query_one('#ta-polygons', TextArea)
+        if ta.text.strip():
+            try:
+                existing = yaml.safe_load(ta.text) or []
+            except yaml.YAMLError:
+                existing = []
+
+        with self.app.suspend():
+            result = _draw_polygons_interactive(x_min, x_max, y_min, y_max,
+                                                existing, prefix)
+
+        if result:
+            ta.load_text(yaml.dump(result, default_flow_style=False, sort_keys=False))
+            self.notify(f'{len(result)} polygon(s) saved to YAML', severity='information')
+
+    @on(Button.Pressed, '#btn-add-failure')
+    def _add_failure_row(self) -> None:
+        row = FailureRow()
+        self.query_one('#failure-rows').mount(row)
+        self.call_after_refresh(row.scroll_visible, animate=False)
+
+    @on(Button.Pressed, '.failure-rm')
+    def _remove_failure_row(self, event: Button.Pressed) -> None:
+        event.button.parent.remove()
+
+    @on(Button.Pressed, '#btn-add-reinspect')
+    def _add_reinspect_row(self) -> None:
+        row = ReinspectRow()
+        self.query_one('#reinspect-rows').mount(row)
+        self.call_after_refresh(row.scroll_visible, animate=False)
+
+    @on(Button.Pressed, '.reinspect-rm')
+    def _remove_reinspect_row(self, event: Button.Pressed) -> None:
+        event.button.parent.remove()
+
     @on(Button.Pressed, '#btn-add-sweep-axis')
     def _add_sweep_axis(self) -> None:
         self.query_one('#sweep-axes').mount(SweepAxisRow())
@@ -751,6 +1324,18 @@ class EditSpecScreen(Screen):
     @on(Button.Pressed, '.sweep-rm')
     def _remove_sweep_axis(self, event: Button.Pressed) -> None:
         event.button.parent.remove()
+
+    @on(Collapsible.Expanded)
+    def _scroll_expanded_into_view(self, event: Collapsible.Expanded) -> None:
+        # Expanding a Collapsible doesn't auto-scroll the surrounding
+        # VerticalScroll, so a section's controls (e.g. "+ Add failure") can
+        # land below the visible viewport. Scroll its last child into view —
+        # usually the add/remove button the user just revealed.
+        coll = event.collapsible
+        def _scroll() -> None:
+            target = coll.query('Button').last() if coll.query('Button') else coll
+            target.scroll_visible(animate=False)
+        self.call_after_refresh(_scroll)
 
     # -- actions --------------------------------------------------------------
 
@@ -804,7 +1389,12 @@ class EditSpecScreen(Screen):
 
         spec: dict = {
             'name':  name,
-            'arena': {'half': self._float('#inp-arena-half', 10.0)},
+            'arena': {
+                'x_min': self._float('#inp-arena-xmin', -10.0),
+                'x_max': self._float('#inp-arena-xmax',  10.0),
+                'y_min': self._float('#inp-arena-ymin', -10.0),
+                'y_max': self._float('#inp-arena-ymax',  10.0),
+            },
         }
 
         # drones
@@ -815,7 +1405,8 @@ class EditSpecScreen(Screen):
             'start': {'strategy': strategy},
         }
         if strategy == 'left_edge':
-            drones_cfg['start']['x'] = self._float('#inp-start-x', -10.0)
+            drones_cfg['start']['x'] = self._float('#inp-start-x',
+                                                    self._float('#inp-arena-xmin', -10.0))
         else:
             pos_text = self.query_one('#ta-positions', TextArea).text.strip()
             if pos_text:
@@ -874,7 +1465,10 @@ class EditSpecScreen(Screen):
         # experiment block
         central   = self.query_one('#chk-central',   Checkbox).value
         decentral = self.query_one('#chk-decentral', Checkbox).value
-        modes = [m for m, on_ in [('centralized', central), ('decentralized', decentral)] if on_]
+        cbba_     = self.query_one('#chk-cbba',      Checkbox).value
+        modes = [m for m, on_ in [('centralized', central),
+                                   ('decentralized', decentral),
+                                   ('cbba', cbba_)] if on_]
         if not modes:
             modes = ['centralized']
         exp_cfg: dict = {}
@@ -886,33 +1480,13 @@ class EditSpecScreen(Screen):
         if times > 1:
             exp_cfg['times'] = times
 
-        fail_drone = self._f('#inp-fail-drone')
-        if fail_drone:
-            failure: dict = {'drone': fail_drone}
-            wp_s = self._f('#inp-fail-wp')
-            dl_s = self._f('#inp-fail-delay')
-            if wp_s:
-                try:
-                    failure['at_waypoint'] = int(wp_s)
-                except ValueError:
-                    pass
-            if dl_s:
-                try:
-                    failure['delay'] = float(dl_s)
-                except ValueError:
-                    pass
-            exp_cfg['failure'] = failure
+        failures = _collect_failure_rows(self)
+        if failures:
+            exp_cfg['failure'] = failures[0] if len(failures) == 1 else failures
 
-        ri_wp = self._f('#inp-ri-wp')
-        if ri_wp:
-            ri: dict = {'waypoint': ri_wp}
-            ri_d = self._f('#inp-ri-delay')
-            if ri_d:
-                try:
-                    ri['delay'] = float(ri_d)
-                except ValueError:
-                    pass
-            exp_cfg['reinspect'] = ri
+        reinspects = _collect_reinspect_rows(self)
+        if reinspects:
+            exp_cfg['reinspect'] = reinspects[0] if len(reinspects) == 1 else reinspects
 
         if exp_cfg:
             spec['experiment'] = exp_cfg
@@ -1168,37 +1742,51 @@ class EditRunScreen(Screen):
             with Horizontal(id='modes-row'):
                 yield Checkbox('centralized',   'centralized'   in active, id='chk-central')
                 yield Checkbox('decentralized', 'decentralized' in active, id='chk-decentral')
+                yield Checkbox('cbba',          'cbba'          in active, id='chk-cbba')
 
             yield Rule()
             yield Label('Repetitions (times)', classes='field-label')
             yield Input(str(r.get('times', 1)), placeholder='1', id='inp-times')
 
             yield Rule()
-            failure = r.get('failure') or {}
-            with Collapsible(title='Failure injection', collapsed=not failure):
-                yield Label('Drone namespace', classes='field-label')
-                yield Input(failure.get('drone', ''), placeholder='drone0', id='inp-fail-drone')
-                with Horizontal():
-                    with Vertical():
-                        yield Label('at_waypoint (centralized)', classes='field-label')
-                        yield Input(str(failure.get('at_waypoint', '')),
-                                    placeholder='3', id='inp-fail-wp')
-                    with Vertical():
-                        yield Label('delay s (decentralized)', classes='field-label')
-                        yield Input(str(failure.get('delay', '')),
-                                    placeholder='20.0', id='inp-fail-delay')
+            failures = _as_dict_list(r.get('failure'))
+            with Collapsible(title='Failure injection', collapsed=False):
+                yield Button('+ Add failure', id='btn-add-failure', variant='default')
+                yield Label(
+                    'One row per drone failure — all rows are injected into this run '
+                    '(same or different drones). at_waypoint is used centralized, '
+                    'delay is used decentralized.',
+                    classes='field-label',
+                )
+                with Vertical(id='failure-rows'):
+                    for f in failures:
+                        yield FailureRow(
+                            drone=f.get('drone', ''),
+                            at_waypoint=str(f['at_waypoint']) if f.get('at_waypoint') is not None else '',
+                            delay=str(f['delay']) if f.get('delay') is not None else '',
+                            min_delay=str(f['min_delay']) if f.get('min_delay') is not None else '',
+                            max_delay=str(f['max_delay']) if f.get('max_delay') is not None else '',
+                        )
 
-            reinspect = r.get('reinspect') or {}
-            with Collapsible(title='Re-inspection anomaly', collapsed=not reinspect):
-                with Horizontal():
-                    with Vertical():
-                        yield Label('Waypoint ID', classes='field-label')
-                        yield Input(reinspect.get('waypoint', ''),
-                                    placeholder='wp_3', id='inp-ri-wp')
-                    with Vertical():
-                        yield Label('Delay (s)', classes='field-label')
-                        yield Input(str(reinspect.get('delay', '')),
-                                    placeholder='45.0', id='inp-ri-delay')
+            reinspects = _as_dict_list(r.get('reinspect'))
+            with Collapsible(title='Re-inspection anomaly', collapsed=False):
+                yield Button('+ Add re-inspection', id='btn-add-reinspect', variant='default')
+                yield Label(
+                    'One row per panel anomaly — all rows are injected into this run. '
+                    'delay is used both centralized and decentralized; waypoint ID is '
+                    'only used decentralized (centralized re-visits the most recently '
+                    'visited waypoints instead).',
+                    classes='field-label',
+                )
+                with Vertical(id='reinspect-rows'):
+                    for rr in reinspects:
+                        yield ReinspectRow(
+                            waypoint=rr.get('waypoint', ''),
+                            delay=str(rr['delay']) if rr.get('delay') is not None else '',
+                            min_delay=str(rr['min_delay']) if rr.get('min_delay') is not None else '',
+                            max_delay=str(rr['max_delay']) if rr.get('max_delay') is not None else '',
+                        )
+                yield Button('+ Add re-inspection', id='btn-add-reinspect', variant='default')
 
             params_text = yaml.dump(r['params'], default_flow_style=False) if r.get('params') else ''
             with Collapsible(title='params overrides (YAML)', collapsed=not params_text):
@@ -1241,6 +1829,38 @@ class EditRunScreen(Screen):
         self.notify(f'{len(dirs)} director{"y" if len(dirs) == 1 else "ies"} found'
                     + (': ' + ', '.join(Path(d).name for d in dirs) if dirs else ''),
                     severity='information' if dirs else 'warning')
+
+    @on(Button.Pressed, '#btn-add-failure')
+    def _add_failure_row(self) -> None:
+        row = FailureRow()
+        self.query_one('#failure-rows').mount(row)
+        self.call_after_refresh(row.scroll_visible, animate=False)
+
+    @on(Button.Pressed, '.failure-rm')
+    def _remove_failure_row(self, event: Button.Pressed) -> None:
+        event.button.parent.remove()
+
+    @on(Button.Pressed, '#btn-add-reinspect')
+    def _add_reinspect_row(self) -> None:
+        row = ReinspectRow()
+        self.query_one('#reinspect-rows').mount(row)
+        self.call_after_refresh(row.scroll_visible, animate=False)
+
+    @on(Button.Pressed, '.reinspect-rm')
+    def _remove_reinspect_row(self, event: Button.Pressed) -> None:
+        event.button.parent.remove()
+
+    @on(Collapsible.Expanded)
+    def _scroll_expanded_into_view(self, event: Collapsible.Expanded) -> None:
+        # Expanding a Collapsible doesn't auto-scroll the surrounding
+        # VerticalScroll, so a section's controls (e.g. "+ Add failure") can
+        # land below the visible viewport. Scroll its last child into view —
+        # usually the add/remove button the user just revealed.
+        coll = event.collapsible
+        def _scroll() -> None:
+            target = coll.query('Button').last() if coll.query('Button') else coll
+            target.scroll_visible(animate=False)
+        self.call_after_refresh(_scroll)
 
     def action_cancel(self) -> None:
         self.dismiss(None)
@@ -1287,7 +1907,10 @@ class EditRunScreen(Screen):
 
         central   = self.query_one('#chk-central',   Checkbox).value
         decentral = self.query_one('#chk-decentral', Checkbox).value
-        modes = [m for m, on_ in [('centralized', central), ('decentralized', decentral)] if on_]
+        cbba_     = self.query_one('#chk-cbba',      Checkbox).value
+        modes = [m for m, on_ in [('centralized', central),
+                                   ('decentralized', decentral),
+                                   ('cbba', cbba_)] if on_]
         if not modes:
             modes = ['centralized']
         if len(modes) == 1:
@@ -1302,33 +1925,13 @@ class EditRunScreen(Screen):
         if times > 1:
             run['times'] = times
 
-        fail_drone = self._f('#inp-fail-drone')
-        if fail_drone:
-            failure: dict = {'drone': fail_drone}
-            wp_s = self._f('#inp-fail-wp')
-            dl_s = self._f('#inp-fail-delay')
-            if wp_s:
-                try:
-                    failure['at_waypoint'] = int(wp_s)
-                except ValueError:
-                    pass
-            if dl_s:
-                try:
-                    failure['delay'] = float(dl_s)
-                except ValueError:
-                    pass
-            run['failure'] = failure
+        failures = _collect_failure_rows(self)
+        if failures:
+            run['failure'] = failures[0] if len(failures) == 1 else failures
 
-        ri_wp = self._f('#inp-ri-wp')
-        if ri_wp:
-            ri: dict = {'waypoint': ri_wp}
-            ri_d = self._f('#inp-ri-delay')
-            if ri_d:
-                try:
-                    ri['delay'] = float(ri_d)
-                except ValueError:
-                    pass
-            run['reinspect'] = ri
+        reinspects = _collect_reinspect_rows(self)
+        if reinspects:
+            run['reinspect'] = reinspects[0] if len(reinspects) == 1 else reinspects
 
         params_text = self.query_one('#ta-params', TextArea).text.strip()
         if params_text:
@@ -1570,8 +2173,22 @@ STYLESHEET = """
 #strategy-custom {
     display: none;
 }
+#arena-x-row, #arena-y-row {
+    height: auto;
+}
 #layout-strip, #layout-custom {
     display: none;
+}
+#polygon-toolbar {
+    height: auto;
+    align: left middle;
+}
+#polygon-toolbar .field-label {
+    width: 1fr;
+}
+#btn-draw-polygons {
+    width: auto;
+    min-width: 18;
 }
 TextArea {
     height: 6;
@@ -1591,6 +2208,57 @@ TextArea {
     min-width: 5;
 }
 #btn-add-sweep-axis {
+    margin-top: 1;
+}
+/* Vertical/Horizontal default to height:1fr + overflow:hidden, which clips
+   dynamically-mounted rows instead of growing to fit them and letting the
+   ancestor VerticalScroll reach the overflow — these three lists need to
+   size to their actual content. */
+#failure-rows, #reinspect-rows, #sweep-axes {
+    height: auto;
+}
+.failure-row {
+    height: auto;
+    margin-bottom: 1;
+    border: round $panel;
+    padding: 0 1;
+}
+.failure-row-line {
+    height: 3;
+}
+.failure-drone, .failure-wp, .failure-delay, .failure-min-delay, .failure-max-delay {
+    width: 1fr;
+}
+.failure-drone-random, .failure-wp-random, .failure-delay-random {
+    width: auto;
+}
+.failure-rm {
+    width: 5;
+    min-width: 5;
+}
+.reinspect-row {
+    height: auto;
+    margin-bottom: 1;
+    border: round $panel;
+    padding: 0 1;
+}
+.reinspect-row-line {
+    height: 3;
+}
+.reinspect-wp, .reinspect-delay, .reinspect-min-delay, .reinspect-max-delay {
+    width: 1fr;
+}
+.reinspect-wp-random, .reinspect-delay-random {
+    width: auto;
+}
+.reinspect-rm {
+    width: 5;
+    min-width: 5;
+}
+#btn-add-reinspect {
+    margin-top: 1;
+}
+#btn-add-failure {
     margin-top: 1;
 }
 
@@ -1669,6 +2337,8 @@ CommandModal {
 #cmd-dialog {
     width: 80;
     height: auto;
+    max-height: 100%;
+    overflow-y: auto;
     border: solid $success;
     padding: 2 4;
     background: $surface;
@@ -1676,6 +2346,14 @@ CommandModal {
 #cmd-title {
     text-style: bold;
     margin-bottom: 1;
+}
+#cmd-timeout-row {
+    height: auto;
+    margin-bottom: 1;
+}
+#cmd-timeout-row Vertical {
+    width: 1fr;
+    margin-right: 2;
 }
 #cmd-hint {
     color: $text-muted;

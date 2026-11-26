@@ -1,0 +1,99 @@
+# Real-hardware mission: CA collision-avoidance demo
+#
+# Drone 0 and drone 2 fly horizontal boustrophedon rows covering the full arena
+# width (x: -1→3). Drone 1 flies vertical columns covering the full arena height
+# (y: -2→3). With streetSpacing=1.0 this produces:
+#
+#   Drone 0 (blue)  — 3 rows at y≈0.5, 1.5, 2.5   (upper half)
+#   Drone 1 (amber) — 4 columns at x≈-1, 0, 1, 2, 3 (full height, orientation 90°)
+#   Drone 2 (green) — 2 rows at y≈-2.0, -1.0       (lower half)
+#
+# Crossing events: ~15 (drone0×drone1) + ~10 (drone2×drone1) = ~25 CA interactions
+# spread across the whole arena — the CA mechanism is exercised continuously.
+#
+# No failure is injected. This trial isolates the CA protocol.
+#
+# Launch:
+#   ./launch_as2_cf.bash -n drone0,drone1,drone2
+#   ./launch_as2_cf.bash uses config/world_real_experiments.yaml for initial poses
+#   python3 send_mission.py missions/real_ca_crossing.yaml
+
+status: request
+id: real_ca_crossing
+use_cartesian_coordinates: true
+takeoff_height: 1.5
+max_wp_distance: null
+uavList:
+  - drone0
+  - drone1
+  - drone2
+
+layers:
+  # Drone 0: horizontal boustrophedon — upper half y=[0.5, 3.0]
+  - name: Area
+    uavList: [drone0]
+    height: 1.5
+    speed: 1.0
+    algorithm: back_and_force
+    streetSpacing: 1.0
+    wpSpace: 1.0
+    orientation: 0.0
+    filterCollinear: false
+    values:
+      - [-1.0,  0.5]
+      - [ 3.0,  0.5]
+      - [ 3.0,  3.0]
+      - [-1.0,  3.0]
+
+  # Drone 1: vertical boustrophedon — full arena height y=[-2.0, 3.0]
+  # orientation=90° → columns run along y, spaced 1.0 m in x.
+  # filterCollinear removes zero-length duplicate at column-transition corners.
+  - name: Area
+    uavList: [drone1]
+    height: 1.5
+    speed: 1.0
+    algorithm: back_and_force
+    streetSpacing: 1.0
+    wpSpace: 1.0
+    orientation: 90.0
+    filterCollinear: true
+    values:
+      - [-1.0, -2.0]
+      - [ 3.0, -2.0]
+      - [ 3.0,  3.0]
+      - [-1.0,  3.0]
+
+  # Drone 2: horizontal boustrophedon — lower half y=[-2.0, 0.0]
+  - name: Area
+    uavList: [drone2]
+    height: 1.5
+    speed: 1.0
+    algorithm: back_and_force
+    streetSpacing: 1.0
+    wpSpace: 1.0
+    orientation: 0.0
+    filterCollinear: false
+    values:
+      - [-1.0, -2.0]
+      - [ 3.0, -2.0]
+      - [ 3.0,  0.0]
+      - [-1.0,  0.0]
+
+  # Land each drone at its starting position (outside all coverage areas)
+  - name: LandPoint
+    uavList: [drone0]
+    height: 0.0
+    speed: 1.0
+    values: [-0.5, 0.5]
+
+  - name: LandPoint
+    uavList: [drone1]
+    height: 0.0
+    speed: 1.0
+    values: [1.5, 0.5]
+
+  - name: LandPoint
+    uavList: [drone2]
+    height: 0.0
+    speed: 1.0
+    values: [2.5, -1.0]

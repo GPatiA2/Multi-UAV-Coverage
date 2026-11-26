@@ -1,0 +1,11 @@
+runs:
+- name: multi_panel_failure_runs
+  world_dir: config/exp_config/multi_panel_failure_runs
+  mission_dir: missions/multi_panel_failure_runs
+  mode: cbba
+  times: 5
+  reinspect:
+  - waypoint: random
+    delay: random
+  - waypoint: random
+    delay: random

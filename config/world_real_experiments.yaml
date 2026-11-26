@@ -1,0 +1,39 @@
+# Simulation world config for real-hardware experiment missions.
+# Mirrors the 4 m × 5 m Crazyflie arena coordinate frame: x∈[-1,3], y∈[-2,3].
+# All drones start in a line along the bottom of the arena (y=-1.5), 0.5 m apart.
+# They fan out left-to-right to their respective territories once the mission starts.
+#
+# Used by:
+#   missions/real_two_area_reassignment.yaml  — each drone owns a column
+#   missions/real_ca_crossing.yaml            — drones fan out from different corners
+/**:
+  platform:
+    ros__parameters:
+      gps_origin:
+        latitude: 40.4405287
+        longitude: -3.6898277
+        altitude: 100.0
+
+drone0:
+  platform:
+    ros__parameters:
+      vehicle_initial_pose:
+        x: 1.0
+        y: 2.0
+        z: 0.0
+
+drone1:
+  platform:
+    ros__parameters:
+      vehicle_initial_pose:
+        x: 0.0
+        y: 2.0
+        z: 0.0
+
+drone2:
+  platform:
+    ros__parameters:
+      vehicle_initial_pose:
+        x: -1.0
+        y: 2.0
+        z: 0.0

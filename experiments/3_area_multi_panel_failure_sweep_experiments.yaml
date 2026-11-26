@@ -1,0 +1,17 @@
+runs:
+- name: 3_area_multi_panel_failure
+  mission_dir: missions/3_area_multi_panel_failure
+  world_dir: config/exp_config/3_area_multi_panel_failure
+  modes:
+  - centralized
+  - decentralized
+  times: 5
+  reinspect:
+  - waypoint: random
+    delay: random
+    min_delay: 10.0
+    max_delay: 250.0
+  - waypoint: random
+    delay: random
+    min_delay: 20.0
+    max_delay: 60.0

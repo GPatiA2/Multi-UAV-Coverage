@@ -1,0 +1,15 @@
+# Paired campaign, scenario S2: every method reads the same seeded schedule
+# (experiments/failure_schedule.yaml), so rep r of each method has the same
+# failing drone(s), progress and panel. Regenerate with generate_failure_schedule.py.
+runs:
+- name: multi_drone_failure
+  world_dir: config/exp_config/multi_drone_failure
+  mission_dir: missions/multi_drone_failure
+  modes:
+  - centralized
+  - decentralized
+  - cbba
+  - oracle
+  - norecovery
+  times: 10
+  failure_schedule: experiments/failure_schedule.yaml

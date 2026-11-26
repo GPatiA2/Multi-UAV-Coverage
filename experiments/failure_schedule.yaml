@@ -1,0 +1,970 @@
+seed: 20261126
+reps: 10
+progress_range: [0.2, 0.6]
+min_gap: 0.1
+runs:
+  FailRun_count2:
+  - rep: 1
+    failure:
+    - {drone: drone1, at_progress: 0.234}
+    reinspect: []
+  - rep: 2
+    failure:
+    - {drone: drone1, at_progress: 0.211}
+    reinspect: []
+  - rep: 3
+    failure:
+    - {drone: drone1, at_progress: 0.358}
+    reinspect: []
+  - rep: 4
+    failure:
+    - {drone: drone0, at_progress: 0.446}
+    reinspect: []
+  - rep: 5
+    failure:
+    - {drone: drone0, at_progress: 0.241}
+    reinspect: []
+  - rep: 6
+    failure:
+    - {drone: drone0, at_progress: 0.467}
+    reinspect: []
+  - rep: 7
+    failure:
+    - {drone: drone0, at_progress: 0.56}
+    reinspect: []
+  - rep: 8
+    failure:
+    - {drone: drone0, at_progress: 0.386}
+    reinspect: []
+  - rep: 9
+    failure:
+    - {drone: drone1, at_progress: 0.204}
+    reinspect: []
+  - rep: 10
+    failure:
+    - {drone: drone0, at_progress: 0.325}
+    reinspect: []
+  FailRun_count3:
+  - rep: 1
+    failure:
+    - {drone: drone1, at_progress: 0.581}
+    reinspect: []
+  - rep: 2
+    failure:
+    - {drone: drone1, at_progress: 0.294}
+    reinspect: []
+  - rep: 3
+    failure:
+    - {drone: drone2, at_progress: 0.343}
+    reinspect: []
+  - rep: 4
+    failure:
+    - {drone: drone0, at_progress: 0.511}
+    reinspect: []
+  - rep: 5
+    failure:
+    - {drone: drone1, at_progress: 0.28}
+    reinspect: []
+  - rep: 6
+    failure:
+    - {drone: drone1, at_progress: 0.576}
+    reinspect: []
+  - rep: 7
+    failure:
+    - {drone: drone2, at_progress: 0.323}
+    reinspect: []
+  - rep: 8
+    failure:
+    - {drone: drone0, at_progress: 0.554}
+    reinspect: []
+  - rep: 9
+    failure:
+    - {drone: drone2, at_progress: 0.425}
+    reinspect: []
+  - rep: 10
+    failure:
+    - {drone: drone1, at_progress: 0.368}
+    reinspect: []
+  FailRun_count4:
+  - rep: 1
+    failure:
+    - {drone: drone1, at_progress: 0.265}
+    reinspect: []
+  - rep: 2
+    failure:
+    - {drone: drone2, at_progress: 0.554}
+    reinspect: []
+  - rep: 3
+    failure:
+    - {drone: drone0, at_progress: 0.524}
+    reinspect: []
+  - rep: 4
+    failure:
+    - {drone: drone0, at_progress: 0.489}
+    reinspect: []
+  - rep: 5
+    failure:
+    - {drone: drone0, at_progress: 0.51}
+    reinspect: []
+  - rep: 6
+    failure:
+    - {drone: drone2, at_progress: 0.254}
+    reinspect: []
+  - rep: 7
+    failure:
+    - {drone: drone2, at_progress: 0.284}
+    reinspect: []
+  - rep: 8
+    failure:
+    - {drone: drone1, at_progress: 0.275}
+    reinspect: []
+  - rep: 9
+    failure:
+    - {drone: drone1, at_progress: 0.437}
+    reinspect: []
+  - rep: 10
+    failure:
+    - {drone: drone2, at_progress: 0.594}
+    reinspect: []
+  FailRun_count5:
+  - rep: 1
+    failure:
+    - {drone: drone4, at_progress: 0.235}
+    reinspect: []
+  - rep: 2
+    failure:
+    - {drone: drone1, at_progress: 0.514}
+    reinspect: []
+  - rep: 3
+    failure:
+    - {drone: drone0, at_progress: 0.381}
+    reinspect: []
+  - rep: 4
+    failure:
+    - {drone: drone1, at_progress: 0.357}
+    reinspect: []
+  - rep: 5
+    failure:
+    - {drone: drone3, at_progress: 0.289}
+    reinspect: []
+  - rep: 6
+    failure:
+    - {drone: drone0, at_progress: 0.383}
+    reinspect: []
+  - rep: 7
+    failure:
+    - {drone: drone0, at_progress: 0.391}
+    reinspect: []
+  - rep: 8
+    failure:
+    - {drone: drone2, at_progress: 0.573}
+    reinspect: []
+  - rep: 9
+    failure:
+    - {drone: drone0, at_progress: 0.28}
+    reinspect: []
+  - rep: 10
+    failure:
+    - {drone: drone0, at_progress: 0.221}
+    reinspect: []
+  multi_drone_failure_count3:
+  - rep: 1
+    failure:
+    - {drone: drone2, at_progress: 0.407}
+    - {drone: drone1, at_progress: 0.568}
+    reinspect: []
+  - rep: 2
+    failure:
+    - {drone: drone0, at_progress: 0.236}
+    - {drone: drone2, at_progress: 0.543}
+    reinspect: []
+  - rep: 3
+    failure:
+    - {drone: drone0, at_progress: 0.312}
+    - {drone: drone1, at_progress: 0.415}
+    reinspect: []
+  - rep: 4
+    failure:
+    - {drone: drone0, at_progress: 0.282}
+    - {drone: drone2, at_progress: 0.582}
+    reinspect: []
+  - rep: 5
+    failure:
+    - {drone: drone0, at_progress: 0.352}
+    - {drone: drone2, at_progress: 0.529}
+    reinspect: []
+  - rep: 6
+    failure:
+    - {drone: drone0, at_progress: 0.274}
+    - {drone: drone1, at_progress: 0.523}
+    reinspect: []
+  - rep: 7
+    failure:
+    - {drone: drone1, at_progress: 0.284}
+    - {drone: drone2, at_progress: 0.581}
+    reinspect: []
+  - rep: 8
+    failure:
+    - {drone: drone0, at_progress: 0.252}
+    - {drone: drone2, at_progress: 0.545}
+    reinspect: []
+  - rep: 9
+    failure:
+    - {drone: drone1, at_progress: 0.468}
+    - {drone: drone0, at_progress: 0.575}
+    reinspect: []
+  - rep: 10
+    failure:
+    - {drone: drone0, at_progress: 0.209}
+    - {drone: drone1, at_progress: 0.498}
+    reinspect: []
+  multi_drone_failure_count4:
+  - rep: 1
+    failure:
+    - {drone: drone3, at_progress: 0.2}
+    - {drone: drone2, at_progress: 0.549}
+    reinspect: []
+  - rep: 2
+    failure:
+    - {drone: drone1, at_progress: 0.223}
+    - {drone: drone3, at_progress: 0.512}
+    reinspect: []
+  - rep: 3
+    failure:
+    - {drone: drone3, at_progress: 0.391}
+    - {drone: drone2, at_progress: 0.525}
+    reinspect: []
+  - rep: 4
+    failure:
+    - {drone: drone3, at_progress: 0.204}
+    - {drone: drone1, at_progress: 0.351}
+    reinspect: []
+  - rep: 5
+    failure:
+    - {drone: drone2, at_progress: 0.442}
+    - {drone: drone1, at_progress: 0.546}
+    reinspect: []
+  - rep: 6
+    failure:
+    - {drone: drone1, at_progress: 0.28}
+    - {drone: drone2, at_progress: 0.419}
+    reinspect: []
+  - rep: 7
+    failure:
+    - {drone: drone0, at_progress: 0.291}
+    - {drone: drone3, at_progress: 0.471}
+    reinspect: []
+  - rep: 8
+    failure:
+    - {drone: drone0, at_progress: 0.208}
+    - {drone: drone1, at_progress: 0.479}
+    reinspect: []
+  - rep: 9
+    failure:
+    - {drone: drone1, at_progress: 0.209}
+    - {drone: drone2, at_progress: 0.404}
+    reinspect: []
+  - rep: 10
+    failure:
+    - {drone: drone3, at_progress: 0.283}
+    - {drone: drone2, at_progress: 0.464}
+    reinspect: []
+  multi_drone_failure_count5:
+  - rep: 1
+    failure:
+    - {drone: drone2, at_progress: 0.261}
+    - {drone: drone4, at_progress: 0.429}
+    reinspect: []
+  - rep: 2
+    failure:
+    - {drone: drone2, at_progress: 0.367}
+    - {drone: drone1, at_progress: 0.557}
+    reinspect: []
+  - rep: 3
+    failure:
+    - {drone: drone2, at_progress: 0.241}
+    - {drone: drone4, at_progress: 0.446}
+    reinspect: []
+  - rep: 4
+    failure:
+    - {drone: drone0, at_progress: 0.422}
+    - {drone: drone2, at_progress: 0.555}
+    reinspect: []
+  - rep: 5
+    failure:
+    - {drone: drone3, at_progress: 0.243}
+    - {drone: drone2, at_progress: 0.361}
+    reinspect: []
+  - rep: 6
+    failure:
+    - {drone: drone3, at_progress: 0.368}
+    - {drone: drone1, at_progress: 0.487}
+    reinspect: []
+  - rep: 7
+    failure:
+    - {drone: drone0, at_progress: 0.2}
+    - {drone: drone4, at_progress: 0.537}
+    reinspect: []
+  - rep: 8
+    failure:
+    - {drone: drone4, at_progress: 0.273}
+    - {drone: drone3, at_progress: 0.409}
+    reinspect: []
+  - rep: 9
+    failure:
+    - {drone: drone2, at_progress: 0.226}
+    - {drone: drone0, at_progress: 0.596}
+    reinspect: []
+  - rep: 10
+    failure:
+    - {drone: drone1, at_progress: 0.473}
+    - {drone: drone3, at_progress: 0.581}
+    reinspect: []
+  multi_panel_failure_runs_count2:
+  - rep: 1
+    failure: []
+    reinspect:
+    - at_progress: 0.315
+      waypoint: wp_68
+      xyz: [5.0, -9.0, 5.0]
+    - at_progress: 0.569
+      waypoint: wp_21
+      xyz: [1.0, 5.0, 5.0]
+  - rep: 2
+    failure: []
+    reinspect:
+    - at_progress: 0.224
+      waypoint: wp_84
+      xyz: [-5.0, 1.0, 5.0]
+    - at_progress: 0.44
+      waypoint: wp_56
+      xyz: [-1.0, -3.0, 5.0]
+  - rep: 3
+    failure: []
+    reinspect:
+    - at_progress: 0.393
+      waypoint: wp_70
+      xyz: [5.0, -5.0, 5.0]
+    - at_progress: 0.565
+      waypoint: wp_26
+      xyz: [3.0, 5.0, 5.0]
+  - rep: 4
+    failure: []
+    reinspect:
+    - at_progress: 0.402
+      waypoint: wp_14
+      xyz: [-3.0, 7.0, 5.0]
+    - at_progress: 0.546
+      waypoint: wp_5
+      xyz: [-7.0, 5.0, 5.0]
+  - rep: 5
+    failure: []
+    reinspect:
+    - at_progress: 0.462
+      waypoint: wp_49
+      xyz: [-5.0, -5.0, 5.0]
+    - at_progress: 0.589
+      waypoint: wp_0
+      xyz: [-9.0, 9.0, 5.0]
+  - rep: 6
+    failure: []
+    reinspect:
+    - at_progress: 0.219
+      waypoint: wp_19
+      xyz: [-1.0, 3.0, 5.0]
+    - at_progress: 0.589
+      waypoint: wp_13
+      xyz: [-3.0, 5.0, 5.0]
+  - rep: 7
+    failure: []
+    reinspect:
+    - at_progress: 0.362
+      waypoint: wp_31
+      xyz: [5.0, 9.0, 5.0]
+    - at_progress: 0.58
+      waypoint: wp_48
+      xyz: [-5.0, -3.0, 5.0]
+  - rep: 8
+    failure: []
+    reinspect:
+    - at_progress: 0.271
+      waypoint: wp_54
+      xyz: [-3.0, -5.0, 5.0]
+    - at_progress: 0.416
+      waypoint: wp_30
+      xyz: [5.0, 7.0, 5.0]
+  - rep: 9
+    failure: []
+    reinspect:
+    - at_progress: 0.286
+      waypoint: wp_32
+      xyz: [7.0, 9.0, 5.0]
+    - at_progress: 0.403
+      waypoint: wp_77
+      xyz: [9.0, -7.0, 5.0]
+  - rep: 10
+    failure: []
+    reinspect:
+    - at_progress: 0.418
+      waypoint: wp_27
+      xyz: [3.0, 3.0, 5.0]
+    - at_progress: 0.524
+      waypoint: wp_40
+      xyz: [-9.0, -3.0, 5.0]
+  multi_panel_failure_runs_count3:
+  - rep: 1
+    failure: []
+    reinspect:
+    - at_progress: 0.433
+      waypoint: wp_33
+      xyz: [7.0, 7.0, 5.0]
+    - at_progress: 0.594
+      waypoint: wp_8
+      xyz: [-5.0, 9.0, 5.0]
+  - rep: 2
+    failure: []
+    reinspect:
+    - at_progress: 0.352
+      waypoint: wp_59
+      xyz: [3.0, -1.0, 5.0]
+    - at_progress: 0.575
+      waypoint: wp_34
+      xyz: [7.0, 5.0, 5.0]
+  - rep: 3
+    failure: []
+    reinspect:
+    - at_progress: 0.477
+      waypoint: wp_19
+      xyz: [-1.0, 3.0, 5.0]
+    - at_progress: 0.588
+      waypoint: wp_80
+      xyz: [-3.0, -7.0, 5.0]
+  - rep: 4
+    failure: []
+    reinspect:
+    - at_progress: 0.358
+      waypoint: wp_14
+      xyz: [-3.0, 7.0, 5.0]
+    - at_progress: 0.507
+      waypoint: wp_94
+      xyz: [7.0, -5.0, 5.0]
+  - rep: 5
+    failure: []
+    reinspect:
+    - at_progress: 0.399
+      waypoint: wp_34
+      xyz: [7.0, 5.0, 5.0]
+    - at_progress: 0.527
+      waypoint: wp_36
+      xyz: [9.0, 3.0, 5.0]
+  - rep: 6
+    failure: []
+    reinspect:
+    - at_progress: 0.242
+      waypoint: wp_25
+      xyz: [3.0, 7.0, 5.0]
+    - at_progress: 0.519
+      waypoint: wp_56
+      xyz: [1.0, -1.0, 5.0]
+  - rep: 7
+    failure: []
+    reinspect:
+    - at_progress: 0.474
+      waypoint: wp_98
+      xyz: [9.0, -7.0, 5.0]
+    - at_progress: 0.579
+      waypoint: wp_9
+      xyz: [-5.0, 7.0, 5.0]
+  - rep: 8
+    failure: []
+    reinspect:
+    - at_progress: 0.443
+      waypoint: wp_66
+      xyz: [7.0, -3.0, 5.0]
+    - at_progress: 0.591
+      waypoint: wp_45
+      xyz: [-7.0, 1.0, 5.0]
+  - rep: 9
+    failure: []
+    reinspect:
+    - at_progress: 0.306
+      waypoint: wp_39
+      xyz: [9.0, 9.0, 5.0]
+    - at_progress: 0.57
+      waypoint: wp_53
+      xyz: [-1.0, -1.0, 5.0]
+  - rep: 10
+    failure: []
+    reinspect:
+    - at_progress: 0.495
+      waypoint: wp_87
+      xyz: [1.0, -5.0, 5.0]
+    - at_progress: 0.6
+      waypoint: wp_59
+      xyz: [3.0, -1.0, 5.0]
+  multi_panel_failure_runs_count4:
+  - rep: 1
+    failure: []
+    reinspect:
+    - at_progress: 0.295
+      waypoint: wp_45
+      xyz: [3.0, -3.0, 5.0]
+    - at_progress: 0.423
+      waypoint: wp_32
+      xyz: [7.0, 7.0, 5.0]
+  - rep: 2
+    failure: []
+    reinspect:
+    - at_progress: 0.276
+      waypoint: wp_41
+      xyz: [1.0, 3.0, 5.0]
+    - at_progress: 0.473
+      waypoint: wp_31
+      xyz: [7.0, 9.0, 5.0]
+  - rep: 3
+    failure: []
+    reinspect:
+    - at_progress: 0.354
+      waypoint: wp_47
+      xyz: [5.0, 1.0, 5.0]
+    - at_progress: 0.486
+      waypoint: wp_51
+      xyz: [-7.0, -5.0, 5.0]
+  - rep: 4
+    failure: []
+    reinspect:
+    - at_progress: 0.23
+      waypoint: wp_5
+      xyz: [-7.0, 5.0, 5.0]
+    - at_progress: 0.522
+      waypoint: wp_6
+      xyz: [-7.0, 7.0, 5.0]
+  - rep: 5
+    failure: []
+    reinspect:
+    - at_progress: 0.235
+      waypoint: wp_34
+      xyz: [7.0, 3.0, 5.0]
+    - at_progress: 0.503
+      waypoint: wp_80
+      xyz: [1.0, 5.0, 5.0]
+  - rep: 6
+    failure: []
+    reinspect:
+    - at_progress: 0.3
+      waypoint: wp_36
+      xyz: [9.0, 5.0, 5.0]
+    - at_progress: 0.444
+      waypoint: wp_41
+      xyz: [1.0, 3.0, 5.0]
+  - rep: 7
+    failure: []
+    reinspect:
+    - at_progress: 0.345
+      waypoint: wp_37
+      xyz: [9.0, 7.0, 5.0]
+    - at_progress: 0.522
+      waypoint: wp_35
+      xyz: [9.0, 3.0, 5.0]
+  - rep: 8
+    failure: []
+    reinspect:
+    - at_progress: 0.234
+      waypoint: wp_78
+      xyz: [5.0, -7.0, 5.0]
+    - at_progress: 0.476
+      waypoint: wp_87
+      xyz: [-5.0, 1.0, 5.0]
+  - rep: 9
+    failure: []
+    reinspect:
+    - at_progress: 0.302
+      waypoint: wp_43
+      xyz: [3.0, 1.0, 5.0]
+    - at_progress: 0.447
+      waypoint: wp_58
+      xyz: [-5.0, 7.0, 5.0]
+  - rep: 10
+    failure: []
+    reinspect:
+    - at_progress: 0.27
+      waypoint: wp_48
+      xyz: [-5.0, -7.0, 5.0]
+    - at_progress: 0.578
+      waypoint: wp_46
+      xyz: [5.0, -1.0, 5.0]
+  multi_panel_failure_runs_count5:
+  - rep: 1
+    failure: []
+    reinspect:
+    - at_progress: 0.387
+      waypoint: wp_42
+      xyz: [-5.0, -5.0, 5.0]
+    - at_progress: 0.544
+      waypoint: wp_17
+      xyz: [1.0, -7.0, 5.0]
+  - rep: 2
+    failure: []
+    reinspect:
+    - at_progress: 0.203
+      waypoint: wp_22
+      xyz: [-7.0, 9.0, 5.0]
+    - at_progress: 0.393
+      waypoint: wp_12
+      xyz: [1.0, 1.0, 5.0]
+  - rep: 3
+    failure: []
+    reinspect:
+    - at_progress: 0.214
+      waypoint: wp_47
+      xyz: [1.0, 5.0, 5.0]
+    - at_progress: 0.443
+      waypoint: wp_34
+      xyz: [-5.0, -3.0, 5.0]
+  - rep: 4
+    failure: []
+    reinspect:
+    - at_progress: 0.203
+      waypoint: wp_51
+      xyz: [7.0, -3.0, 5.0]
+    - at_progress: 0.577
+      waypoint: wp_33
+      xyz: [-3.0, -3.0, 5.0]
+  - rep: 5
+    failure: []
+    reinspect:
+    - at_progress: 0.222
+      waypoint: wp_22
+      xyz: [-7.0, 9.0, 5.0]
+    - at_progress: 0.488
+      waypoint: wp_87
+      xyz: [9.0, 9.0, 5.0]
+  - rep: 6
+    failure: []
+    reinspect:
+    - at_progress: 0.217
+      waypoint: wp_91
+      xyz: [-9.0, -3.0, 5.0]
+    - at_progress: 0.579
+      waypoint: wp_59
+      xyz: [5.0, -9.0, 5.0]
+  - rep: 7
+    failure: []
+    reinspect:
+    - at_progress: 0.252
+      waypoint: wp_24
+      xyz: [-5.0, 7.0, 5.0]
+    - at_progress: 0.502
+      waypoint: wp_71
+      xyz: [3.0, -1.0, 5.0]
+  - rep: 8
+    failure: []
+    reinspect:
+    - at_progress: 0.242
+      waypoint: wp_89
+      xyz: [-7.0, -1.0, 5.0]
+    - at_progress: 0.506
+      waypoint: wp_8
+      xyz: [-1.0, -1.0, 5.0]
+  - rep: 9
+    failure: []
+    reinspect:
+    - at_progress: 0.207
+      waypoint: wp_76
+      xyz: [7.0, -7.0, 5.0]
+    - at_progress: 0.458
+      waypoint: wp_42
+      xyz: [-5.0, -5.0, 5.0]
+  - rep: 10
+    failure: []
+    reinspect:
+    - at_progress: 0.204
+      waypoint: wp_0
+      xyz: [-9.0, 9.0, 5.0]
+    - at_progress: 0.347
+      waypoint: wp_60
+      xyz: [5.0, -7.0, 5.0]
+  multi_panel_drone_failure_count2:
+  - rep: 1
+    failure:
+    - {drone: drone0, at_progress: 0.521}
+    reinspect:
+    - at_progress: 0.313
+      waypoint: wp_49
+      xyz: [-5.0, -5.0, 5.0]
+  - rep: 2
+    failure:
+    - {drone: drone1, at_progress: 0.419}
+    reinspect:
+    - at_progress: 0.532
+      waypoint: wp_77
+      xyz: [9.0, -7.0, 5.0]
+  - rep: 3
+    failure:
+    - {drone: drone0, at_progress: 0.563}
+    reinspect:
+    - at_progress: 0.421
+      waypoint: wp_80
+      xyz: [-9.0, 1.0, 5.0]
+  - rep: 4
+    failure:
+    - {drone: drone1, at_progress: 0.291}
+    reinspect:
+    - at_progress: 0.572
+      waypoint: wp_43
+      xyz: [-9.0, -9.0, 5.0]
+  - rep: 5
+    failure:
+    - {drone: drone1, at_progress: 0.21}
+    reinspect:
+    - at_progress: 0.507
+      waypoint: wp_5
+      xyz: [-7.0, 5.0, 5.0]
+  - rep: 6
+    failure:
+    - {drone: drone1, at_progress: 0.315}
+    reinspect:
+    - at_progress: 0.565
+      waypoint: wp_90
+      xyz: [1.0, -1.0, 5.0]
+  - rep: 7
+    failure:
+    - {drone: drone1, at_progress: 0.568}
+    reinspect:
+    - at_progress: 0.296
+      waypoint: wp_91
+      xyz: [1.0, 1.0, 5.0]
+  - rep: 8
+    failure:
+    - {drone: drone1, at_progress: 0.507}
+    reinspect:
+    - at_progress: 0.264
+      waypoint: wp_21
+      xyz: [1.0, 5.0, 5.0]
+  - rep: 9
+    failure:
+    - {drone: drone0, at_progress: 0.329}
+    reinspect:
+    - at_progress: 0.405
+      waypoint: wp_73
+      xyz: [7.0, -5.0, 5.0]
+  - rep: 10
+    failure:
+    - {drone: drone1, at_progress: 0.396}
+    reinspect:
+    - at_progress: 0.54
+      waypoint: wp_35
+      xyz: [7.0, 3.0, 5.0]
+  multi_panel_drone_failure_count3:
+  - rep: 1
+    failure:
+    - {drone: drone1, at_progress: 0.471}
+    reinspect:
+    - at_progress: 0.432
+      waypoint: wp_4
+      xyz: [-7.0, 3.0, 5.0]
+  - rep: 2
+    failure:
+    - {drone: drone0, at_progress: 0.388}
+    reinspect:
+    - at_progress: 0.302
+      waypoint: wp_69
+      xyz: [9.0, 1.0, 5.0]
+  - rep: 3
+    failure:
+    - {drone: drone0, at_progress: 0.386}
+    reinspect:
+    - at_progress: 0.278
+      waypoint: wp_63
+      xyz: [5.0, 1.0, 5.0]
+  - rep: 4
+    failure:
+    - {drone: drone2, at_progress: 0.393}
+    reinspect:
+    - at_progress: 0.33
+      waypoint: wp_73
+      xyz: [-7.0, -9.0, 5.0]
+  - rep: 5
+    failure:
+    - {drone: drone1, at_progress: 0.259}
+    reinspect:
+    - at_progress: 0.205
+      waypoint: wp_54
+      xyz: [-1.0, -3.0, 5.0]
+  - rep: 6
+    failure:
+    - {drone: drone2, at_progress: 0.267}
+    reinspect:
+    - at_progress: 0.229
+      waypoint: wp_44
+      xyz: [-7.0, -1.0, 5.0]
+  - rep: 7
+    failure:
+    - {drone: drone1, at_progress: 0.337}
+    reinspect:
+    - at_progress: 0.594
+      waypoint: wp_2
+      xyz: [-9.0, 5.0, 5.0]
+  - rep: 8
+    failure:
+    - {drone: drone0, at_progress: 0.201}
+    reinspect:
+    - at_progress: 0.538
+      waypoint: wp_83
+      xyz: [-1.0, -7.0, 5.0]
+  - rep: 9
+    failure:
+    - {drone: drone2, at_progress: 0.431}
+    reinspect:
+    - at_progress: 0.265
+      waypoint: wp_95
+      xyz: [7.0, -7.0, 5.0]
+  - rep: 10
+    failure:
+    - {drone: drone1, at_progress: 0.392}
+    reinspect:
+    - at_progress: 0.221
+      waypoint: wp_59
+      xyz: [3.0, -1.0, 5.0]
+  multi_panel_drone_failure_count4:
+  - rep: 1
+    failure:
+    - {drone: drone1, at_progress: 0.495}
+    reinspect:
+    - at_progress: 0.268
+      waypoint: wp_5
+      xyz: [-7.0, 5.0, 5.0]
+  - rep: 2
+    failure:
+    - {drone: drone1, at_progress: 0.33}
+    reinspect:
+    - at_progress: 0.592
+      waypoint: wp_64
+      xyz: [-1.0, 9.0, 5.0]
+  - rep: 3
+    failure:
+    - {drone: drone0, at_progress: 0.522}
+    reinspect:
+    - at_progress: 0.452
+      waypoint: wp_23
+      xyz: [7.0, -9.0, 5.0]
+  - rep: 4
+    failure:
+    - {drone: drone2, at_progress: 0.365}
+    reinspect:
+    - at_progress: 0.336
+      waypoint: wp_68
+      xyz: [7.0, 1.0, 5.0]
+  - rep: 5
+    failure:
+    - {drone: drone1, at_progress: 0.254}
+    reinspect:
+    - at_progress: 0.479
+      waypoint: wp_40
+      xyz: [1.0, 1.0, 5.0]
+  - rep: 6
+    failure:
+    - {drone: drone2, at_progress: 0.517}
+    reinspect:
+    - at_progress: 0.549
+      waypoint: wp_13
+      xyz: [-1.0, 3.0, 5.0]
+  - rep: 7
+    failure:
+    - {drone: drone2, at_progress: 0.509}
+    reinspect:
+    - at_progress: 0.56
+      waypoint: wp_44
+      xyz: [3.0, -1.0, 5.0]
+  - rep: 8
+    failure:
+    - {drone: drone0, at_progress: 0.492}
+    reinspect:
+    - at_progress: 0.455
+      waypoint: wp_46
+      xyz: [5.0, -1.0, 5.0]
+  - rep: 9
+    failure:
+    - {drone: drone2, at_progress: 0.564}
+    reinspect:
+    - at_progress: 0.596
+      waypoint: wp_21
+      xyz: [7.0, -5.0, 5.0]
+  - rep: 10
+    failure:
+    - {drone: drone0, at_progress: 0.395}
+    reinspect:
+    - at_progress: 0.549
+      waypoint: wp_28
+      xyz: [5.0, 5.0, 5.0]
+  multi_panel_drone_failure_count5:
+  - rep: 1
+    failure:
+    - {drone: drone4, at_progress: 0.58}
+    reinspect:
+    - at_progress: 0.39
+      waypoint: wp_93
+      xyz: [-9.0, 1.0, 5.0]
+  - rep: 2
+    failure:
+    - {drone: drone1, at_progress: 0.413}
+    reinspect:
+    - at_progress: 0.265
+      waypoint: wp_98
+      xyz: [-9.0, -7.0, 5.0]
+  - rep: 3
+    failure:
+    - {drone: drone0, at_progress: 0.423}
+    reinspect:
+    - at_progress: 0.332
+      waypoint: wp_8
+      xyz: [-1.0, -1.0, 5.0]
+  - rep: 4
+    failure:
+    - {drone: drone2, at_progress: 0.418}
+    reinspect:
+    - at_progress: 0.375
+      waypoint: wp_62
+      xyz: [5.0, -3.0, 5.0]
+  - rep: 5
+    failure:
+    - {drone: drone2, at_progress: 0.433}
+    reinspect:
+    - at_progress: 0.531
+      waypoint: wp_21
+      xyz: [-1.0, -5.0, 5.0]
+  - rep: 6
+    failure:
+    - {drone: drone3, at_progress: 0.595}
+    reinspect:
+    - at_progress: 0.525
+      waypoint: wp_46
+      xyz: [-1.0, 5.0, 5.0]
+  - rep: 7
+    failure:
+    - {drone: drone2, at_progress: 0.341}
+    reinspect:
+    - at_progress: 0.466
+      waypoint: wp_73
+      xyz: [5.0, 1.0, 5.0]
+  - rep: 8
+    failure:
+    - {drone: drone4, at_progress: 0.517}
+    reinspect:
+    - at_progress: 0.454
+      waypoint: wp_49
+      xyz: [7.0, 1.0, 5.0]
+  - rep: 9
+    failure:
+    - {drone: drone3, at_progress: 0.415}
+    reinspect:
+    - at_progress: 0.528
+      waypoint: wp_12
+      xyz: [1.0, 1.0, 5.0]
+  - rep: 10
+    failure:
+    - {drone: drone2, at_progress: 0.57}
+    reinspect:
+    - at_progress: 0.267
+      waypoint: wp_2
+      xyz: [-9.0, 5.0, 5.0]

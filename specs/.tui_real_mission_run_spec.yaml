@@ -1,0 +1,28 @@
+name: real_mission_run
+arena:
+  half: 6.5
+drones:
+  count: 3
+  start:
+    strategy: left_edge
+    x: -10.0
+areas:
+  layout: strip_areas
+  prefix: area
+  count: 3
+  axis: y
+mission:
+  takeoff_height: 1.5
+world:
+  street_spacing: 2.0
+  wp_space: 1.0
+  height: 1.0
+  speed: 1.0
+  orientation: 90.0
+output:
+  world_dir: config/
+  mission_dir: missions/
+experiment:
+  mode: decentralized
+  failure:
+    drone: drone1

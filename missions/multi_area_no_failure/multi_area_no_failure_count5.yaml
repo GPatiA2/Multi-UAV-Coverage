@@ -1,0 +1,110 @@
+status: request
+id: multi_area_no_failure_count5
+use_cartesian_coordinates: true
+takeoff_height: 5.0
+max_wp_distance: null
+uavList:
+- drone0
+- drone1
+- drone2
+- drone3
+- drone4
+layers:
+- name: Area
+  uavList:
+  - auto
+  height: 5.0
+  speed: 2.0
+  algorithm: back_and_force
+  streetSpacing: 2.0
+  wpSpace: 2.5
+  orientation: 90.0
+  values:
+  - - -7.477
+    - 7.376
+  - - -7.563
+    - 2.553
+  - - 4.984
+    - 2.38
+  - - 7.626
+    - 4.964
+  - - 7.482
+    - 7.52
+- name: Area
+  uavList:
+  - auto
+  height: 5.0
+  speed: 2.0
+  algorithm: back_and_force
+  streetSpacing: 2.0
+  wpSpace: 2.5
+  orientation: 90.0
+  values:
+  - - -7.563
+    - -0.089
+  - - -7.506
+    - -7.554
+  - - -2.481
+    - -7.468
+  - - 2.486
+    - -2.731
+  - - -0.098
+    - -0.032
+- name: Area
+  uavList:
+  - auto
+  height: 5.0
+  speed: 2.0
+  algorithm: back_and_force
+  streetSpacing: 2.0
+  wpSpace: 2.5
+  orientation: 90.0
+  values:
+  - - 3.635
+    - -0.118
+  - - 3.577
+    - -7.64
+  - - 7.654
+    - -7.64
+  - - 7.654
+    - 2.323
+- name: LandPoint
+  uavList:
+  - drone0
+  height: 0.0
+  speed: 1.0
+  values:
+  - 0.0
+  - 0.0
+- name: LandPoint
+  uavList:
+  - drone1
+  height: 0.0
+  speed: 1.0
+  values:
+  - 0.0
+  - 0.0
+- name: LandPoint
+  uavList:
+  - drone2
+  height: 0.0
+  speed: 1.0
+  values:
+  - 0.0
+  - 0.0
+- name: LandPoint
+  uavList:
+  - drone3
+  height: 0.0
+  speed: 1.0
+  values:
+  - 0.0
+  - 0.0
+- name: LandPoint
+  uavList:
+  - drone4
+  height: 0.0
+  speed: 1.0
+  values:
+  - 0.0
+  - 0.0

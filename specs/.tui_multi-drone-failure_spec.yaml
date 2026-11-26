@@ -1,0 +1,46 @@
+name: multi-drone-failure
+arena:
+  half: 9.0
+drones:
+  count: 3
+  start:
+    strategy: left_edge
+    x: -10.0
+areas:
+  layout: grid_areas
+  prefix: area
+  rows: 2
+  cols: 3
+mission:
+  takeoff_height: 5.0
+world:
+  street_spacing: 2.0
+  wp_space: 2.5
+  height: 5.0
+  speed: 2.0
+  orientation: 90.0
+output:
+  world_dir: config/
+  mission_dir: missions/
+experiment:
+  modes:
+  - centralized
+  - decentralized
+  times: 5
+  failure:
+  - drone: random
+    at_waypoint: random
+    delay: random
+    min_delay: 30.0
+    max_delay: 160.0
+  - drone: random
+    at_waypoint: random
+    delay: random
+    min_delay: 30.0
+    max_delay: 100.0
+sweep:
+- param: drones.count
+  values:
+  - 3
+  - 4
+  - 5

@@ -1,0 +1,25 @@
+runs:
+- name: FailRun_FailRun_count2_centralized_r1
+  world_file: config/exp_config/FailRun/FailRun_count2.yaml
+  mission_file: missions/FailRun/FailRun_count2.yaml
+  mode: centralized
+  times: 1
+  failure:
+    drone: drone1
+    delay: 48.82
+- name: FailRun_FailRun_count2_centralized_r2
+  world_file: config/exp_config/FailRun/FailRun_count2.yaml
+  mission_file: missions/FailRun/FailRun_count2.yaml
+  mode: centralized
+  times: 1
+  failure:
+    drone: drone1
+    delay: 48.79
+- name: FailRun_FailRun_count2_centralized_r3
+  world_file: config/exp_config/FailRun/FailRun_count2.yaml
+  mission_file: missions/FailRun/FailRun_count2.yaml
+  mode: centralized
+  times: 1
+  failure:
+    drone: drone1
+    delay: 48.5

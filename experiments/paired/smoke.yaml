@@ -1,0 +1,8 @@
+# One run to check the rebuilt stack end to end before the pilot.
+runs:
+- name: smoke_S1
+  world_file: config/exp_config/FailRun/FailRun_count3.yaml
+  mission_file: missions/FailRun/FailRun_count3.yaml
+  mode: decentralized
+  times: 1
+  failure_schedule: experiments/failure_schedule.yaml

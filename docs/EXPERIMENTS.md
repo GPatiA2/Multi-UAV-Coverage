@@ -3,7 +3,7 @@
 Three scripts form a pipeline:
 
 ```
-generate_mission.py  →  run_experiments.py  →  evaluate_metrics.py
+generate_mission.py  →  run_experiments.py  →  metric_scripts/evaluate_metrics.py
    (generate)               (execute)              (analyse)
 ```
 
@@ -455,15 +455,15 @@ two_drones_tight_failure      51.4s      81%      0.974      287.3      1.910s  
 
 ---
 
-## 3. Evaluating a single bag — `evaluate_metrics.py`
+## 3. Evaluating a single bag — `metric_scripts/evaluate_metrics.py`
 
 Use this to analyse any bag independently of `run_experiments.py`.
 
 ```bash
-python3 evaluate_metrics.py                            # latest bag in rosbag/rosbags/
-python3 evaluate_metrics.py --bag rosbag/rosbags/my_bag
-python3 evaluate_metrics.py --bag rosbag/rosbags/my_bag --world config/my_world.yaml
-python3 evaluate_metrics.py --bag rosbag/rosbags/my_bag --failed-drone drone2   # enables time-to-reassignment
+python3 metric_scripts/evaluate_metrics.py                            # latest bag in rosbag/rosbags/
+python3 metric_scripts/evaluate_metrics.py --bag rosbag/rosbags/my_bag
+python3 metric_scripts/evaluate_metrics.py --bag rosbag/rosbags/my_bag --world config/my_world.yaml
+python3 metric_scripts/evaluate_metrics.py --bag rosbag/rosbags/my_bag --failed-drone drone2   # enables time-to-reassignment
 ```
 
 ### Metrics reported
@@ -509,7 +509,7 @@ The mechanism differs by mode:
 You can also measure it from an existing bag:
 
 ```bash
-python3 evaluate_metrics.py \
+python3 metric_scripts/evaluate_metrics.py \
     --bag results/two_drones_tight_failure/bag \
     --world config/world_swarm.yaml \
     --failed-drone drone0
@@ -584,7 +584,7 @@ python3 run_experiments.py
 ### Analyse an existing bag
 
 ```bash
-python3 evaluate_metrics.py \
+python3 metric_scripts/evaluate_metrics.py \
     --bag results/coverage_centralized/bag \
     --world config/world_swarm.yaml
 ```

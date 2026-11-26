@@ -1,0 +1,70 @@
+# Real-hardware mission: trajectory-free coordination demo (no failure)
+#
+# Arena: 4 m x 5 m indoor CF lab, OptiTrack world frame
+#   x: [-1, 3]  (4 m)   y: [-2, 3]  (5 m)
+#
+# Single inspection area (full working width, tight column spacing):
+#   Area: x=[0.0, 2.8]  y=[-1.8, 2.8]  —  2.8 m × 4.6 m
+#   streetSpacing=0.35 m  →  ≈ 106 waypoints / 3 drones ≈ 35 each
+#
+# Purpose: isolate the path-lock (CA) mechanism from task reassignment.
+# Tight column spacing (0.35 m) means adjacent drone columns are only
+# 0.35 m apart, guaranteeing frequent lock-negotiation cycles throughout
+# the mission.  No failure is injected; the trial demonstrates that three
+# drones execute concurrent, non-conflicting trajectories across the full
+# mission duration via purely local pairwise coordination.
+#
+# Higher speed (0.8 m/s) vs the reassignment trial shortens inter-waypoint
+# travel time, increasing the rate at which drones enter each other's lock
+# radius and producing a denser record of CA events in the trajectory log.
+#
+# Launch:
+#   ./launch_as2_cf.bash -n drone0,drone1,drone2
+#   python3 send_mission.py missions/real_ca_coordination.yaml
+
+status: request
+id: real_ca_coordination
+use_cartesian_coordinates: true
+takeoff_height: 1.0
+max_wp_distance: null
+uavList:
+  - drone0
+  - drone1
+  - drone2
+
+layers:
+  # --- Inspection area: full arena width, tight columns ---
+  - name: Area
+    uavList:
+      - auto
+    height: 1.0
+    speed: 0.8
+    algorithm: back_and_force
+    streetSpacing: 0.35
+    wpSpace: 0.4
+    orientation: 90.0
+    filterCollinear: false
+    values:
+      - [0.0, -1.8]
+      - [2.8, -1.8]
+      - [2.8,  2.8]
+      - [0.0,  2.8]
+
+  # --- Landing positions (near takeoff spots, x ~ -0.8) ---
+  - name: LandPoint
+    uavList: [drone0]
+    height: 0.0
+    speed: 0.5
+    values: [-0.8, 0.8]
+
+  - name: LandPoint
+    uavList: [drone1]
+    height: 0.0
+    speed: 0.5
+    values: [-0.8, 0.0]
+
+  - name: LandPoint
+    uavList: [drone2]
+    height: 0.0
+    speed: 0.5
+    values: [-0.8, -0.8]

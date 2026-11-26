@@ -47,10 +47,6 @@ windows:
         - ros2 launch as2_behaviors_motion motion_behaviors_launch.py
             namespace:=<%= drone_namespace %>
             config_file:=config/config.yaml
-        # Trajectory Generation Behavior
-        - ros2 launch as2_behaviors_trajectory_generation generate_polynomial_trajectory_behavior_launch.py
-            namespace:=<%= drone_namespace %>
-            config_file:=config/config.yaml
         # Auction Behavior
         - ros2 launch as2_auction_behavior auction_behavior_launch.py
             namespace:=<%= drone_namespace %>

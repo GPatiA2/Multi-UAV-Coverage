@@ -41,7 +41,8 @@
       # takeoff_plugin_name: "takeoff_plugin_trajectory"
   LandBehavior:
     ros__parameters:
-      land_plugin_name: "land_plugin_speed"
+      land_plugin_name: "land_plugin_position"
+      land_height: -0.3
       # land_plugin_name: "land_plugin_platform"
       # land_plugin_name: "land_plugin_trajectory"
   GoToBehavior:
@@ -68,43 +69,38 @@
       behavior_timeout: 10.0 # Timeout (s) for the action server
       plugin_name: "greedy_sequential"
       # plugin_name: "cbba"
-      bundle_size: 4
+      bundle_size: 10000
       state_component:
         - self_localization/pose
 
 drone0:
   platform:
     ros__parameters:
-      cf_name: "cf1"
+      cf_name: "cf0"
       mocap_id: "1"
   # Motion Capture
   state_estimator:
     ros__parameters:
       rigid_body_name: "1"
 
-# drone1:
-#   platform:
-#     ros__parameters:
-#       uri: radio://0/80/2M/E7E7E7EEEE 
-#   # Motion Capture
-#   state_estimator:
-#     ros__parameters:
-#       rigid_body_name: "2"
+drone1:
+  platform:
+    ros__parameters:
+      cf_name: "cf1"
+      mocap_id: "2"
+  # Motion Capture
+  state_estimator:
+    ros__parameters:
+      rigid_body_name: "2"
+
 
 # drone2:
 #   platform:
 #     ros__parameters:
-#       uri: radio://0/1/1M/E7E7E7AAAB
+#       cf_name: "cf2"
+#       mocap_id: "3"
 #   # Motion Capture
 #   state_estimator:
 #     ros__parameters:
 #       rigid_body_name: "3"
 
-# drone2:
-#   platform:
-#     ros__parameters:
-#       uri: radio://0/80/2M/E7E7E70000
-#   # Motion Capture
-#   state_estimator:
-#     ros__parameters:
-#       rigid_body_name: "3"

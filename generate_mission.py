@@ -54,10 +54,34 @@ world (optional):
 experiment (optional):
   mode:    centralized   # 'centralized' | 'decentralized'
   times:   1             # repetitions; comparison table shows mean±std
-  failure:               # failure injection shorthand
-    drone: drone0
+  failure:               # failure injection shorthand — one dict, or a list for
+    drone: drone0        # multiple failures (same or different drones)
     at_waypoint: 3       # centralized
     # delay: 20.0        # decentralized
+  # failure:
+  #   - {drone: drone0, at_waypoint: 3}
+  #   - {drone: drone2, at_waypoint: 5}
+  # drone/at_waypoint/delay each independently accept 'random':
+  #   - drone: random               resolved once, excluding drones already
+  #                                  pinned by another entry
+  #   - at_waypoint: random          resolved by mission_executor.py from the
+  #                                  drone's real waypoint count (centralized)
+  #   - delay: random                drawn from [min_delay, max_delay] (decentralized)
+  #     min_delay: 0.0               optional, default 0 — guards against firing
+  #                                  too early (e.g. before takeoff)
+  #     max_delay: 30.0              required to keep the draw from landing
+  #                                  after the mission would already be done
+  # reinspect:             # panel anomaly shorthand — one dict, or a list for
+  #   waypoint: wp_3        # multiple anomalies. waypoint is decentralized-only;
+  #   delay: 30.0           # centralized re-visits the most recently visited waypoints.
+  # reinspect:
+  #   - {waypoint: wp_3, delay: 30.0}
+  #   - {waypoint: wp_7, delay: 60.0}
+  # waypoint/delay each independently accept 'random' the same way as failure:
+  #   - waypoint: random             a finished panel, picked at injection time
+  #   - delay: random                drawn from [min_delay, max_delay] (both modes)
+  #     min_delay: 0.0               optional, default 0
+  #     max_delay: 30.0              required, same reasoning as failure's delay
 """
 
 __authors__ = 'Guillermo GP-Lenza'
@@ -140,17 +164,36 @@ def render_world_sdf(world_name: str, waypoints: List[List[float]],
 #   {'name': str, 'vertices': [{'x': float, 'y': float}, ...]}
 # ---------------------------------------------------------------------------
 
-def generate_grid_areas(rows: int, cols: int,
-                        arena_half: float, prefix: str) -> List[dict]:
+def _resolve_arena_bounds(arena_cfg: dict):
+    """Return (x_min, x_max, y_min, y_max) from an arena config dict.
+
+    Accepts either explicit x_min/x_max/y_min/y_max keys or the legacy
+    symmetric `half` key (half → ±half on both axes).
+    """
+    if 'x_min' in arena_cfg or 'x_max' in arena_cfg or \
+       'y_min' in arena_cfg or 'y_max' in arena_cfg:
+        x_min = float(arena_cfg.get('x_min', -10.0))
+        x_max = float(arena_cfg.get('x_max',  10.0))
+        y_min = float(arena_cfg.get('y_min', -10.0))
+        y_max = float(arena_cfg.get('y_max',  10.0))
+    else:
+        half = float(arena_cfg.get('half', 10.0))
+        x_min, x_max, y_min, y_max = -half, half, -half, half
+    return x_min, x_max, y_min, y_max
+
+
+def generate_grid_areas(rows: int, cols: int, prefix: str,
+                        x_min: float, x_max: float,
+                        y_min: float, y_max: float) -> List[dict]:
     """Divide the arena into a rows×cols grid of equal rectangles."""
-    w = (2 * arena_half) / cols
-    h = (2 * arena_half) / rows
+    w = (x_max - x_min) / cols
+    h = (y_max - y_min) / rows
     areas = []
     for r in range(rows):
         row_letter = ascii_uppercase[r % 26]
         for c in range(cols):
-            x0 = -arena_half + c * w
-            y0 =  arena_half - (r + 1) * h
+            x0 = x_min + c * w
+            y0 = y_max - (r + 1) * h
             x1 = x0 + w
             y1 = y0 + h
             areas.append({
@@ -165,34 +208,38 @@ def generate_grid_areas(rows: int, cols: int,
     return areas
 
 
-def generate_strip_areas(count: int, axis: str,
-                         arena_half: float, prefix: str) -> List[dict]:
+def generate_strip_areas(count: int, axis: str, prefix: str,
+                         x_min: float, x_max: float,
+                         y_min: float, y_max: float) -> List[dict]:
     """Divide the arena into `count` equal parallel strips.
 
     axis: 'x' → vertical strips (constant x-width)
           'y' → horizontal strips (constant y-height)
     """
     areas = []
-    step = (2 * arena_half) / count
-    for i in range(count):
-        name = f'{prefix}_{i + 1:02d}'
-        if axis == 'x':
-            x0 = round(-arena_half + i * step, 3)
+    if axis == 'x':
+        step = (x_max - x_min) / count
+        for i in range(count):
+            name = f'{prefix}_{i + 1:02d}'
+            x0 = round(x_min + i * step, 3)
             x1 = round(x0 + step, 3)
             areas.append({'name': name, 'vertices': [
-                {'x': x0, 'y': -arena_half},
-                {'x': x1, 'y': -arena_half},
-                {'x': x1, 'y':  arena_half},
-                {'x': x0, 'y':  arena_half},
+                {'x': x0, 'y': y_min},
+                {'x': x1, 'y': y_min},
+                {'x': x1, 'y': y_max},
+                {'x': x0, 'y': y_max},
             ]})
-        else:
-            y1 = round( arena_half - i * step, 3)
+    else:
+        step = (y_max - y_min) / count
+        for i in range(count):
+            name = f'{prefix}_{i + 1:02d}'
+            y1 = round(y_max - i * step, 3)
             y0 = round(y1 - step, 3)
             areas.append({'name': name, 'vertices': [
-                {'x': -arena_half, 'y': y0},
-                {'x':  arena_half, 'y': y0},
-                {'x':  arena_half, 'y': y1},
-                {'x': -arena_half, 'y': y1},
+                {'x': x_min, 'y': y0},
+                {'x': x_max, 'y': y0},
+                {'x': x_max, 'y': y1},
+                {'x': x_min, 'y': y1},
             ]})
     return areas
 
@@ -213,11 +260,11 @@ def generate_custom_areas(polygons: list) -> List[dict]:
 # Drone position generators
 # ---------------------------------------------------------------------------
 
-def place_left_edge(n: int, arena_half: float, x: float) -> List[Tuple[float, float]]:
+def place_left_edge(n: int, y_min: float, y_max: float, x: float) -> List[Tuple[float, float]]:
     if n == 1:
-        return [(x, 0.0)]
-    step = (2 * arena_half) / (n - 1)
-    return [(x, round(arena_half - i * step, 3)) for i in range(n)]
+        return [(x, round((y_min + y_max) / 2, 3))]
+    step = (y_max - y_min) / (n - 1)
+    return [(x, round(y_max - i * step, 3)) for i in range(n)]
 
 
 # ---------------------------------------------------------------------------
@@ -313,17 +360,19 @@ def _set_nested(d: dict, path: str, value) -> dict:
 # ---------------------------------------------------------------------------
 
 def _generate_from_spec(spec: dict, dry_run: bool = False) -> Optional[dict]:
-    name        = spec['name']
-    arena_half  = float(spec.get('arena', {}).get('half', 10.0))
+    name     = spec['name']
+    x_min, x_max, y_min, y_max = _resolve_arena_bounds(spec.get('arena', {}))
     n_drones    = int(spec['drones']['count'])
     drone_names = [f'drone{i}' for i in range(n_drones)]
 
     # -- drone positions -------------------------------------------------------
     start_cfg = spec['drones'].get('start', {})
     strategy  = start_cfg.get('strategy', 'left_edge')
-    if strategy == 'left_edge':
-        positions = place_left_edge(n_drones, arena_half,
-                                    float(start_cfg.get('x', -(arena_half + 1))))
+    if strategy == 'skip':
+        positions = None   # real hardware: no world YAML needed
+    elif strategy == 'left_edge':
+        positions = place_left_edge(n_drones, y_min, y_max,
+                                    float(start_cfg.get('x', x_min - 1)))
     elif strategy == 'custom':
         raw = start_cfg['positions']
         positions = [(float(p['x']), float(p['y'])) for p in raw]
@@ -342,13 +391,16 @@ def _generate_from_spec(spec: dict, dry_run: bool = False) -> Optional[dict]:
     if layout == 'grid_areas':
         areas = generate_grid_areas(
             rows=int(area_cfg['rows']), cols=int(area_cfg['cols']),
-            arena_half=arena_half, prefix=prefix,
+            prefix=prefix, x_min=x_min, x_max=x_max, y_min=y_min, y_max=y_max,
         )
     elif layout == 'strip_areas':
+        strip_count = area_cfg.get('count', 'auto')
+        if strip_count == 'auto':
+            strip_count = n_drones
         areas = generate_strip_areas(
-            count=int(area_cfg['count']),
+            count=int(strip_count),
             axis=area_cfg.get('axis', 'y'),
-            arena_half=arena_half, prefix=prefix,
+            prefix=prefix, x_min=x_min, x_max=x_max, y_min=y_min, y_max=y_max,
         )
     elif layout == 'custom':
         areas = generate_custom_areas(area_cfg['polygons'])
@@ -380,7 +432,7 @@ def _generate_from_spec(spec: dict, dry_run: bool = False) -> Optional[dict]:
     world_path    = world_subdir  / f'{slug}.yaml'
     mission_path  = mission_subdir / f'{slug}.yaml'
 
-    world_text   = build_world_yaml(drone_names, positions, GPS_ORIGIN)
+    world_text   = build_world_yaml(drone_names, positions, GPS_ORIGIN) if positions is not None else None
     mission_dict = build_mission_yaml(name, drone_names, areas,
                                       takeoff_height, cov_height, cov_speed,
                                       street_spacing, wp_space, orientation)
@@ -396,15 +448,19 @@ def _generate_from_spec(spec: dict, dry_run: bool = False) -> Optional[dict]:
         sdf_text  = render_world_sdf(name, waypoints, GPS_ORIGIN)
 
     if dry_run:
-        print(f'=== {world_path} ===\n{world_text}')
+        if world_text:
+            print(f'=== {world_path} ===\n{world_text}')
+        else:
+            print(f'[gen] skipping world YAML (strategy: skip)')
         print(f'=== {mission_path} ===')
         print(yaml.dump(mission_dict, default_flow_style=False, sort_keys=False))
         if sdf_text:
             print(f'=== {sdf_path} ===\n{sdf_text[:500]}...')
         return None
 
-    world_subdir.mkdir(parents=True, exist_ok=True)
-    world_path.write_text(world_text)
+    if world_text:
+        world_subdir.mkdir(parents=True, exist_ok=True)
+        world_path.write_text(world_text)
     mission_subdir.mkdir(parents=True, exist_ok=True)
     mission_path.write_text(yaml.dump(mission_dict, default_flow_style=False, sort_keys=False))
     if sdf_text and sdf_path:
@@ -415,7 +471,8 @@ def _generate_from_spec(spec: dict, dry_run: bool = False) -> Optional[dict]:
     else:
         print(f'[gen] {name}: {n_drones} drones, {len(areas)} inspection areas ({layout})')
 
-    return {'name': name, 'world_path': world_path, 'mission_path': mission_path,
+    return {'name': name, 'world_path': world_path if world_text else None,
+            'mission_path': mission_path,
             'mission_subdir': mission_subdir, 'sdf_path': sdf_path}
 
 
@@ -423,9 +480,10 @@ def _build_run_entry(meta: dict, exp_cfg: dict, name_override: Optional[str] = N
     """Build one experiments.yaml run entry from generation metadata + experiment config."""
     entry = {
         'name':        name_override or meta['name'],
-        'world_dir':   str(Path(meta['world_path']).parent.relative_to(SCRIPT_DIR)),
         'mission_dir': str(Path(meta['mission_subdir']).relative_to(SCRIPT_DIR)),
     }
+    if meta.get('world_path'):
+        entry['world_dir'] = str(Path(meta['world_path']).parent.relative_to(SCRIPT_DIR))
     modes = exp_cfg.get('modes') or ([exp_cfg['mode']] if exp_cfg.get('mode') else [])
     if len(modes) > 1:
         entry['modes'] = modes

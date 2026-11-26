@@ -1,0 +1,12 @@
+runs:
+- name: FailRun
+  world_dir: config/exp_config/FailRun
+  mission_dir: missions/FailRun
+  modes:
+  - centralized
+  - decentralized
+  times: 5
+  failure:
+    drone: drone1
+    at_waypoint: 12
+    delay: 50.0

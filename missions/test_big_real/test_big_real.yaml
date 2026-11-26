@@ -1,0 +1,88 @@
+status: request
+id: test_big_real
+use_cartesian_coordinates: true
+takeoff_height: 1.5
+max_wp_distance: null
+uavList:
+- drone0
+- drone1
+- drone2
+layers:
+- name: Area
+  uavList:
+  - auto
+  height: 1.5
+  speed: 1.0
+  algorithm: back_and_force
+  streetSpacing: 1.0
+  wpSpace: 1.0
+  orientation: 0.0
+  values:
+  - - -1.0
+    - 1.333
+  - - 3.0
+    - 1.333
+  - - 3.0
+    - 3.0
+  - - -1.0
+    - 3.0
+- name: Area
+  uavList:
+  - auto
+  height: 1.5
+  speed: 1.0
+  algorithm: back_and_force
+  streetSpacing: 1.0
+  wpSpace: 1.0
+  orientation: 0.0
+  values:
+  - - -1.0
+    - -0.334
+  - - 3.0
+    - -0.334
+  - - 3.0
+    - 1.333
+  - - -1.0
+    - 1.333
+- name: Area
+  uavList:
+  - auto
+  height: 1.5
+  speed: 1.0
+  algorithm: back_and_force
+  streetSpacing: 1.0
+  wpSpace: 1.0
+  orientation: 0.0
+  values:
+  - - -1.0
+    - -2.0
+  - - 3.0
+    - -2.0
+  - - 3.0
+    - -0.333
+  - - -1.0
+    - -0.333
+- name: LandPoint
+  uavList:
+  - drone0
+  height: 0.0
+  speed: 1.0
+  values:
+  - 0.0
+  - 0.0
+- name: LandPoint
+  uavList:
+  - drone1
+  height: 0.0
+  speed: 1.0
+  values:
+  - 0.0
+  - 0.0
+- name: LandPoint
+  uavList:
+  - drone2
+  height: 0.0
+  speed: 1.0
+  values:
+  - 0.0
+  - 0.0

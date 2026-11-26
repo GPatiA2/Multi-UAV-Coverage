@@ -1,0 +1,85 @@
+name: 3_area_multi_panel_failure
+arena:
+  x_min: -9.0
+  x_max: 9.0
+  y_min: -9.0
+  y_max: 9.0
+drones:
+  count: 2
+  start:
+    strategy: left_edge
+    x: -10.0
+areas:
+  layout: custom
+  prefix: area
+  polygons:
+  - name: area0
+    vertices:
+    - x: -7.535
+      y: 7.434
+    - x: -2.51
+      y: 7.491
+    - x: -2.481
+      y: 2.466
+    - x: 1.309
+      y: -0.089
+    - x: 1.338
+      y: -2.644
+    - x: -7.477
+      y: -2.501
+  - name: area1
+    vertices:
+    - x: 2.515
+      y: -2.644
+    - x: 2.572
+      y: -0.089
+    - x: 0.046
+      y: 2.409
+    - x: 0.046
+      y: 7.348
+    - x: 7.54
+      y: 7.462
+    - x: 7.54
+      y: -2.558
+  - name: area2
+    vertices:
+    - x: 7.482
+      y: -4.166
+    - x: 7.482
+      y: -7.526
+    - x: -7.391
+      y: -7.583
+    - x: -7.506
+      y: -4.166
+mission:
+  takeoff_height: 5.0
+world:
+  street_spacing: 2.0
+  wp_space: 2.5
+  height: 5.0
+  speed: 2.0
+  orientation: 90.0
+output:
+  world_dir: config/
+  mission_dir: missions/
+experiment:
+  modes:
+  - centralized
+  - decentralized
+  times: 5
+  reinspect:
+  - waypoint: random
+    delay: random
+    min_delay: 10.0
+    max_delay: 250.0
+  - waypoint: random
+    delay: random
+    min_delay: 20.0
+    max_delay: 60.0
+sweep:
+- param: drones.count
+  values:
+  - 2
+  - 3
+  - 4
+  - 5

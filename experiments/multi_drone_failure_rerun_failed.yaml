@@ -1,0 +1,129 @@
+runs:
+- name: multi_drone_failure_multi_drone_failure_count3_decentralized_r2
+  world_file: config/exp_config/multi_drone_failure/multi_drone_failure_count3.yaml
+  mission_file: missions/multi_drone_failure/multi_drone_failure_count3.yaml
+  mode: decentralized
+  times: 1
+  failure:
+  - drone: random
+    at_waypoint: random
+    delay: 20.0
+    at_progress: random
+    max_delay: 300.0
+  - drone: random
+    at_waypoint: random
+    delay: 20.0
+    at_progress: random
+    max_delay: 300.0
+- name: multi_drone_failure_multi_drone_failure_count3_decentralized_r3
+  world_file: config/exp_config/multi_drone_failure/multi_drone_failure_count3.yaml
+  mission_file: missions/multi_drone_failure/multi_drone_failure_count3.yaml
+  mode: decentralized
+  times: 1
+  failure:
+  - drone: random
+    at_waypoint: random
+    delay: 20.0
+    at_progress: random
+    max_delay: 300.0
+  - drone: random
+    at_waypoint: random
+    delay: 20.0
+    at_progress: random
+    max_delay: 300.0
+- name: multi_drone_failure_multi_drone_failure_count3_decentralized_r4
+  world_file: config/exp_config/multi_drone_failure/multi_drone_failure_count3.yaml
+  mission_file: missions/multi_drone_failure/multi_drone_failure_count3.yaml
+  mode: decentralized
+  times: 1
+  failure:
+  - drone: random
+    at_waypoint: random
+    delay: 20.0
+    at_progress: random
+    max_delay: 300.0
+  - drone: random
+    at_waypoint: random
+    delay: 20.0
+    at_progress: random
+    max_delay: 300.0
+- name: multi_drone_failure_multi_drone_failure_count3_decentralized_r5
+  world_file: config/exp_config/multi_drone_failure/multi_drone_failure_count3.yaml
+  mission_file: missions/multi_drone_failure/multi_drone_failure_count3.yaml
+  mode: decentralized
+  times: 1
+  failure:
+  - drone: random
+    at_waypoint: random
+    delay: 20.0
+    at_progress: random
+    max_delay: 300.0
+  - drone: random
+    at_waypoint: random
+    delay: 20.0
+    at_progress: random
+    max_delay: 300.0
+- name: multi_drone_failure_multi_drone_failure_count4_decentralized_r2
+  world_file: config/exp_config/multi_drone_failure/multi_drone_failure_count4.yaml
+  mission_file: missions/multi_drone_failure/multi_drone_failure_count4.yaml
+  mode: decentralized
+  times: 1
+  failure:
+  - drone: random
+    at_waypoint: random
+    delay: 20.0
+    at_progress: random
+    max_delay: 300.0
+  - drone: random
+    at_waypoint: random
+    delay: 20.0
+    at_progress: random
+    max_delay: 300.0
+- name: multi_drone_failure_multi_drone_failure_count4_decentralized_r4
+  world_file: config/exp_config/multi_drone_failure/multi_drone_failure_count4.yaml
+  mission_file: missions/multi_drone_failure/multi_drone_failure_count4.yaml
+  mode: decentralized
+  times: 1
+  failure:
+  - drone: random
+    at_waypoint: random
+    delay: 20.0
+    at_progress: random
+    max_delay: 300.0
+  - drone: random
+    at_waypoint: random
+    delay: 20.0
+    at_progress: random
+    max_delay: 300.0
+- name: multi_drone_failure_multi_drone_failure_count4_decentralized_r5
+  world_file: config/exp_config/multi_drone_failure/multi_drone_failure_count4.yaml
+  mission_file: missions/multi_drone_failure/multi_drone_failure_count4.yaml
+  mode: decentralized
+  times: 1
+  failure:
+  - drone: random
+    at_waypoint: random
+    delay: 20.0
+    at_progress: random
+    max_delay: 300.0
+  - drone: random
+    at_waypoint: random
+    delay: 20.0
+    at_progress: random
+    max_delay: 300.0
+- name: multi_drone_failure_multi_drone_failure_count5_decentralized_r3
+  world_file: config/exp_config/multi_drone_failure/multi_drone_failure_count5.yaml
+  mission_file: missions/multi_drone_failure/multi_drone_failure_count5.yaml
+  mode: decentralized
+  times: 1
+  failure:
+  - drone: random
+    at_waypoint: random
+    delay: 20.0
+    at_progress: random
+    max_delay: 300.0
+  - drone: random
+    at_waypoint: random
+    delay: 20.0
+    at_progress: random
+    max_delay: 300.0

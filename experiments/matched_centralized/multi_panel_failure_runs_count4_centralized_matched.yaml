@@ -1,0 +1,51 @@
+runs:
+- name: multi_panel_failure_runs_multi_panel_failure_runs_count4_centralized_r1
+  world_file: config/exp_config/multi_panel_failure_runs/multi_panel_failure_runs_count4.yaml
+  mission_file: missions/multi_panel_failure_runs/multi_panel_failure_runs_count4.yaml
+  mode: centralized
+  times: 1
+  reinspect:
+  - delay: 51.95
+    lookback: 3
+  - delay: 62.95
+    lookback: 3
+- name: multi_panel_failure_runs_multi_panel_failure_runs_count4_centralized_r2
+  world_file: config/exp_config/multi_panel_failure_runs/multi_panel_failure_runs_count4.yaml
+  mission_file: missions/multi_panel_failure_runs/multi_panel_failure_runs_count4.yaml
+  mode: centralized
+  times: 1
+  reinspect:
+  - delay: 45.02
+    lookback: 3
+  - delay: 57.02
+    lookback: 3
+- name: multi_panel_failure_runs_multi_panel_failure_runs_count4_centralized_r3
+  world_file: config/exp_config/multi_panel_failure_runs/multi_panel_failure_runs_count4.yaml
+  mission_file: missions/multi_panel_failure_runs/multi_panel_failure_runs_count4.yaml
+  mode: centralized
+  times: 1
+  reinspect:
+  - delay: 35.99
+    lookback: 3
+  - delay: 50.99
+    lookback: 3
+- name: multi_panel_failure_runs_multi_panel_failure_runs_count4_centralized_r4
+  world_file: config/exp_config/multi_panel_failure_runs/multi_panel_failure_runs_count4.yaml
+  mission_file: missions/multi_panel_failure_runs/multi_panel_failure_runs_count4.yaml
+  mode: centralized
+  times: 1
+  reinspect:
+  - delay: 45.07
+    lookback: 3
+  - delay: 54.07
+    lookback: 3
+- name: multi_panel_failure_runs_multi_panel_failure_runs_count4_centralized_r5
+  world_file: config/exp_config/multi_panel_failure_runs/multi_panel_failure_runs_count4.yaml
+  mission_file: missions/multi_panel_failure_runs/multi_panel_failure_runs_count4.yaml
+  mode: centralized
+  times: 1
+  reinspect:
+  - delay: 30.05
+    lookback: 3
+  - delay: 57.05
+    lookback: 3

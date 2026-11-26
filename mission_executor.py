@@ -2,6 +2,7 @@ import argparse
 import json
 import math
 import os
+import random
 import sys
 import threading
 import time
@@ -12,11 +13,28 @@ import yaml
 
 from as2_interface.mission_manager import MissionInterpreter
 from swarm_pylib.swarm_pylib import Swarm
-from utils.waypoint_markers import publish_panel_markers, WaypointMarkerTracker
+from utils.waypoint_progress import collect_waypoints
+from utils.waypoint_markers import publish_panel_markers, publish_ground_marker, WaypointMarkerTracker
 
 GROUND_Z = 0.1
 POSE_TIMEOUT = 10.0
 WAYPOINT_REACH_DIST = 0.5  # metres: drone is considered to have visited a waypoint within this radius
+
+
+def _wp_key(wp: list) -> tuple:
+    return (round(float(wp[0]), 2), round(float(wp[1]), 2))
+
+
+def _max_route_length(start: dict, routes: dict) -> float:
+    """C_w of Luna et al. (Eq. 10): length of the longest route, from each drone's pose."""
+    best = 0.0
+    for name, route in routes.items():
+        prev, length = start[name], 0.0
+        for pt, _ in route:
+            length += math.dist(prev, pt)
+            prev = pt
+        best = max(best, length)
+    return best
 
 
 def build_flight_plan(mission: dict, takeoff_height: float) -> dict:
@@ -95,7 +113,9 @@ class MissionExecutorNode:
     """
 
     def __init__(self, flight: dict, failure_cfg: dict, takeoff_height: float, use_sim_time: bool,
-                 wp_tracker=None):
+                 wp_tracker=None, panel_failure_cfg: list = None, use_powell: bool = False,
+                 replan: str = 'full', replan_phi: float = math.inf,
+                 coverage_wps: list = None):
         import rclpy
         from rclpy.node import Node
         from as2_msgs.msg import MissionUpdate
@@ -103,8 +123,16 @@ class MissionExecutorNode:
 
         self._MissionUpdate = MissionUpdate
         self._flight = flight
-        self._failure_cfg = failure_cfg  # {drone_name: {'at_waypoint': N}}
+        self._use_powell = use_powell
+        # Type I recovery: 'full' = Luna et al. 2024 §4.5 (concatenate every unvisited
+        # waypoint and re-split among survivors), 'local' = only the failed drone's
+        # waypoints are split, 'none' = not reassigned (lower bound).
+        self._replan = replan
+        self._replan_phi = replan_phi
+        self._failure_cfg = failure_cfg  # {drone_name: {'at_waypoint': N} or {'at_progress': 0.3} or {'delay': T}}
+        self._panel_failure_cfg = panel_failure_cfg or []  # [{'delay': float, 'lookback': int}, ...]
         self._takeoff_height = takeoff_height
+        self._mission_start_time: float | None = None
 
         class _Node(Node):
             pass
@@ -126,12 +154,28 @@ class MissionExecutorNode:
         self._next_wp = {name: 0 for name in flight}
         self._cur_pos = {name: [0.0, 0.0, 0.0] for name in flight}
         self._active = set(flight.keys())
-        self._failed: set = set()
-        self._replanned = False
-        self._failure_event = threading.Event()
-        self._done_event    = threading.Event()
+        self._failed: set = set()          # every drone that has ever failed
+        self._pending_failed: set = set()  # failed since the last _do_replan
+        self._failure_event  = threading.Event()
+        self._done_event     = threading.Event()
+        self._reinspect_event = threading.Event()
+        self._pending_reinspect: list = []  # queued {'lookback': int} configs, in trigger order
         self._total_wps     = sum(len(wps) for wps in self._wp_pos.values())
+        # Progress for failure injection: coverage waypoints (no transit points)
+        # visited by pose, measured exactly like failure_injector.py / send_mission.py
+        # (utils.waypoint_progress), so at_progress means the same for every method.
+        from utils.waypoint_progress import WaypointProgressTracker
+        self._progress_tracker = (WaypointProgressTracker(coverage_wps)
+                                  if coverage_wps else None)
+        # Position of each coverage waypoint in the initial global route (drone
+        # routes concatenated in plan order), used to rebuild the concatenated
+        # unvisited route on a full repartition.
+        self._global_index: dict = {}
+        for _name, _plan in flight.items():
+            for _wp in _plan['waypoints']:
+                self._global_index.setdefault(_wp_key(_wp[0]), len(self._global_index))
         self._visited_wps   = 0
+        self._visited_history: list = []  # [(drone_name, [x, y, z]), ...] in visit order
         self._wp_tracker = wp_tracker
 
         self._pubs = {
@@ -158,6 +202,8 @@ class MissionExecutorNode:
             pos = [msg.pose.position.x, msg.pose.position.y, msg.pose.position.z]
             with self._lock:
                 self._cur_pos[name] = pos
+                if self._progress_tracker is not None:
+                    self._progress_tracker.mark_near(pos[0], pos[1])
                 # Advance the waypoint counter while the drone is within reach of the next waypoint
                 while self._next_wp[name] < len(self._wp_pos[name]):
                     wp = self._wp_pos[name][self._next_wp[name]]
@@ -166,6 +212,7 @@ class MissionExecutorNode:
                         visited_idx = self._next_wp[name]
                         self._next_wp[name] += 1
                         self._visited_wps += 1
+                        self._visited_history.append((name, list(wp)))
                         drone_total = len(self._wp_pos[name])
                         print(
                             f'[{name}] waypoint {visited_idx + 1}/{drone_total} visited'
@@ -173,20 +220,48 @@ class MissionExecutorNode:
                             flush=True,
                         )
                         if self._wp_tracker:
-                            self._wp_tracker.mark_visited(name, visited_idx)
+                            self._wp_tracker.mark_visited_near(list(wp), WAYPOINT_REACH_DIST)
                     else:
                         break
                 if (self._total_wps > 0
                         and all(self._next_wp[n] >= len(self._wp_pos[n])
                                 for n in self._active)):
                     self._done_event.set()
-                # Check failure-injection condition
+                # Check failure-injection condition. Each drone can only fail once, but
+                # different drones may fail at different times — every new failure
+                # re-triggers a replan rather than only the first one being handled.
                 fail = self._failure_cfg.get(name)
-                if fail and not self._replanned and name not in self._failed:
-                    if self._next_wp[name] >= fail['at_waypoint']:
+                if fail and name not in self._failed:
+                    if 'delay' in fail:
+                        fire = (self._mission_start_time is not None and
+                                time.time() - self._mission_start_time >= float(fail['delay']))
+                    elif 'at_progress' in fail:
+                        fire = self._progress() >= float(fail['at_progress'])
+                    else:
+                        fire = self._next_wp[name] >= fail['at_waypoint']
+                    if fire:
+                        print(f'[failure] {name} fails at progress {self._progress():.0%}',
+                              flush=True)
                         self._failed.add(name)
+                        self._pending_failed.add(name)
                         self._failure_event.set()
+                # Progress-triggered panel anomalies (seeded schedule)
+                for cfg in self._panel_failure_cfg:
+                    if ('at_progress' in cfg and not cfg.get('_fired')
+                            and self._progress() >= float(cfg['at_progress'])):
+                        cfg['_fired'] = True
+                        print(f'[reinspect] panel anomaly at progress {self._progress():.0%}',
+                              flush=True)
+                        self._pending_reinspect.append(cfg)
+                        self._reinspect_event.set()
         return _cb
+
+    def _progress(self) -> float:
+        """Fraction of the coverage waypoints visited so far (call under lock)."""
+        if self._progress_tracker is None:
+            return 0.0
+        n, tot = self._progress_tracker.progress()
+        return n / tot if tot else 0.0
 
     def _publish(self, name: str, action: int, steps: list = None) -> None:
         msg = self._MissionUpdate()
@@ -198,28 +273,38 @@ class MissionExecutorNode:
         self._pubs[name].publish(msg)
 
     def _do_replan(self) -> None:
+        """Redistribute the waypoints of drones that have newly failed since the
+        last call. Safe to call repeatedly — one call per batch of failures, so
+        several drones failing at different times each get their own replan
+        instead of only the first one being handled.
+        """
         with self._lock:
+            newly_failed = sorted(self._pending_failed)
+            self._pending_failed.clear()
+            self._failure_event.clear()
             survivors = sorted(self._active - self._failed)
-            failed = sorted(self._failed)
+
+        if not newly_failed:
+            return
 
         if not survivors:
             print('[replan] no survivors — cannot redistribute')
             return
 
-        # 1. Stop failed drones, pause survivors (hover)
-        for name in failed:
+        # 1. Stop the newly failed drones, pause survivors (hover)
+        for name in newly_failed:
             self._publish(name, self._MissionUpdate.STOP)
         for name in survivors:
             self._publish(name, self._MissionUpdate.PAUSE)
-        print(f'[replan] stopped {failed}, paused {survivors}')
+        print(f'[replan] stopped {newly_failed}, paused {survivors}')
 
         time.sleep(0.3)  # let drones stabilise before reading their poses
 
         with self._lock:
-            # Collect remaining (unvisited) waypoints from all failed drones
+            # Collect remaining (unvisited) waypoints from the newly failed drones
             remaining_positions: list = []
             remaining_speeds: list = []
-            for name in failed:
+            for name in newly_failed:
                 idx = self._next_wp[name]
                 remaining_positions.extend(self._wp_pos[name][idx:])
                 remaining_speeds.extend(self._wp_spd[name][idx:])
@@ -232,34 +317,57 @@ class MissionExecutorNode:
             }
             cur = {s: list(self._cur_pos[s]) for s in survivors}
 
-        print(f'[replan] redistributing {len(remaining_positions)} waypoints among {survivors}')
+        speed_pos = remaining_positions + [wp[0] for s in survivors for wp in survivor_own[s]]
+        speed_val = remaining_speeds + [wp[1] for s in survivors for wp in survivor_own[s]]
 
-        # 2. Redistribute using binpat with survivors' current positions as starting points
-        if remaining_positions:
-            uavs_state = {
-                s: {'initial_position': cur[s], 'last_position': cur[s]}
-                for s in survivors
-            }
-            init_list, last_list, w_list = Swarm.data_input_process(uavs_state, None)
-            redistributed = Swarm.distribute_path(
-                'binpat', init_list, last_list, remaining_positions, w_list
-            )
+        def _with_speed(points: list) -> list:
+            return [(list(pt), _nearest_speed(pt, speed_pos, speed_val)) for pt in points]
+
+        # W_O: survivors keep their own remaining route; the failed drones'
+        # waypoints are split among them and appended (previous behaviour).
+        if remaining_positions and self._replan != 'none':
+            share = self._binpat_split(survivors, cur, remaining_positions)
         else:
-            redistributed = [[] for _ in survivors]
+            share = [[] for _ in survivors]
+        w_old = {name: survivor_own[name] + _with_speed(share[i])
+                 for i, name in enumerate(survivors)}
+        chosen = w_old
+
+        if self._replan == 'full':
+            # W_N: concatenate every unvisited waypoint in the original global route
+            # order (Luna Fig. 9b) and re-split it with Powell-BINPAT (Fig. 9c).
+            unvisited = remaining_positions + [wp[0] for s in survivors for wp in survivor_own[s]]
+            unvisited.sort(key=lambda p: self._global_index.get(_wp_key(p), math.inf))
+            split = (self._binpat_split(survivors, cur, unvisited) if unvisited
+                     else [[] for _ in survivors])
+            w_new = {name: _with_speed(split[i]) for i, name in enumerate(survivors)}
+            c_old = _max_route_length(cur, w_old)
+            c_new = _max_route_length(cur, w_new)
+            ratio = c_old / c_new if c_new > 0 else math.inf
+            # Eq. 11 of Luna et al.: W_N is executed only if C(W_O) / C(W_N) <= phi
+            adopt = ratio <= self._replan_phi
+            print(f'[replan] full repartition: C(W_O)={c_old:.1f} m  C(W_N)={c_new:.1f} m  '
+                  f'ratio={ratio:.3f}  phi={self._replan_phi}  -> '
+                  f'{"W_N" if adopt else "W_O"}', flush=True)
+            if adopt:
+                chosen = w_new
+        elif self._replan == 'none':
+            print(f'[replan] no recovery: {len(remaining_positions)} waypoints dropped',
+                  flush=True)
+        else:
+            print(f'[replan] local: redistributing {len(remaining_positions)} waypoints '
+                  f'among {survivors}', flush=True)
 
         # 3. Build new plans, update waypoint tracking, then publish
         new_plans = {}
-        for i, name in enumerate(survivors):
-            share = [
-                (list(pt), _nearest_speed(pt, remaining_positions, remaining_speeds))
-                for pt in redistributed[i]
-            ]
-            combined = survivor_own[name] + share
+        for name in survivors:
+            combined = chosen[name]
             new_plans[name] = (combined, build_drone_plan(self._takeoff_height, combined))
-            print(f'[replan] {name}: {len(survivor_own[name])} own + {len(share)} redistributed waypoints')
+            print(f'[replan] {name}: {len(combined)} waypoints '
+                  f'(had {len(survivor_own[name])} own)', flush=True)
 
         with self._lock:
-            self._active -= self._failed
+            self._active -= set(newly_failed)
             for name, (combined, _) in new_plans.items():
                 self._wp_pos[name]  = [list(wp[0]) for wp in combined]
                 self._wp_spd[name]  = [float(wp[1]) for wp in combined]
@@ -267,7 +375,86 @@ class MissionExecutorNode:
             self._total_wps = sum(len(self._wp_pos[n]) for n in self._active)
             if self._total_wps == 0:
                 self._done_event.set()
-            self._replanned = True
+
+        for name, (_, steps) in new_plans.items():
+            self._publish(name, self._MissionUpdate.EXECUTE, steps)
+
+    def _binpat_split(self, survivors: list, cur: dict, path: list) -> list:
+        """Split `path` (in order) among survivors with (Powell-)BINPAT from their poses."""
+        uavs_state = {s: {'initial_position': cur[s], 'last_position': cur[s]}
+                      for s in survivors}
+        init_list, last_list, w_list = Swarm.data_input_process(uavs_state, None)
+        return Swarm.distribute_path('binpat', init_list, last_list, path, w_list,
+                                     use_powell=self._use_powell)
+
+    def _do_reinspect(self) -> None:
+        """Handle one queued panel-anomaly trigger. Safe to call repeatedly —
+        each call drains one entry from `_pending_reinspect`, so several panel
+        anomalies scheduled at different delays each get their own re-visit
+        instead of only the first one being handled."""
+        with self._lock:
+            if not self._pending_reinspect:
+                self._reinspect_event.clear()
+                return
+            cfg = self._pending_reinspect.pop(0)
+            if not self._pending_reinspect:
+                self._reinspect_event.clear()
+
+        lookback = int(cfg.get('lookback', 3))
+
+        with self._lock:
+            active = sorted(self._active)
+            history_snap = list(self._visited_history[-lookback:])
+            remaining_own = {
+                n: [(self._wp_pos[n][j], self._wp_spd[n][j])
+                    for j in range(self._next_wp[n], len(self._wp_pos[n]))]
+                for n in active
+            }
+
+        # Pause all active drones
+        for name in active:
+            self._publish(name, self._MissionUpdate.PAUSE)
+        print(f'[reinspect] paused {active}', flush=True)
+        time.sleep(0.3)
+
+        # Pick the drone that most recently visited a waypoint
+        reinspect_drone = None
+        for drone_name, _ in reversed(history_snap):
+            if drone_name in active:
+                reinspect_drone = drone_name
+                break
+        if reinspect_drone is None:
+            reinspect_drone = active[0]
+
+        # Collect reinspect positions for that drone (in visit order).
+        # Use the snapshotted remaining_own for speed lookup — avoids a live-dict race.
+        snap_positions = [wp[0] for wp in remaining_own[reinspect_drone]]
+        snap_speeds    = [wp[1] for wp in remaining_own[reinspect_drone]]
+        reinspect_pts = [
+            (list(pos), _nearest_speed(pos, snap_positions, snap_speeds) if snap_positions
+             else 2.0)
+            for drone_name, pos in history_snap
+            if drone_name == reinspect_drone
+        ]
+        print(f'[reinspect] {reinspect_drone} will re-visit {len(reinspect_pts)} waypoint(s)', flush=True)
+
+        # Build new plans: reinspect + remaining for the reinspect drone; remaining-only for others
+        new_plans = {}
+        for name in active:
+            if name == reinspect_drone:
+                combined = reinspect_pts + remaining_own[name]
+            else:
+                combined = remaining_own[name]
+            new_plans[name] = (combined, build_drone_plan(self._takeoff_height, combined))
+
+        with self._lock:
+            for name, (combined, _) in new_plans.items():
+                self._wp_pos[name]  = [list(wp[0]) for wp in combined]
+                self._wp_spd[name]  = [float(wp[1]) for wp in combined]
+                self._next_wp[name] = 0
+            self._total_wps = sum(len(self._wp_pos[n]) for n in self._active)
+            if self._total_wps == 0:
+                self._done_event.set()
 
         for name, (_, steps) in new_plans.items():
             self._publish(name, self._MissionUpdate.EXECUTE, steps)
@@ -291,13 +478,14 @@ class MissionExecutorNode:
             steps = build_drone_plan(plan['takeoff_height'], plan['waypoints'])
             self._publish(name, self._MissionUpdate.EXECUTE, steps)
             self._node.get_logger().info(f'[{name}] sent {len(steps)} steps')
+        self._mission_start_time = time.time()
 
-        if not self._failure_cfg:
+        if not self._failure_cfg and not self._panel_failure_cfg:
             while not self._done_event.is_set():
                 rclpy.spin_once(self._node, timeout_sec=0.1)
             return
 
-        # Spin in background so pose callbacks fire; wait for failure signal in main thread
+        # Spin in background so pose callbacks fire; handle events in main thread
         def _spin():
             while not self._done_event.is_set():
                 try:
@@ -308,9 +496,29 @@ class MissionExecutorNode:
         spin_thread = threading.Thread(target=_spin, daemon=True)
         spin_thread.start()
 
-        self._failure_event.wait()
-        self._do_replan()
-        self._done_event.wait()
+        # Start one panel failure timer per time-based anomaly (legacy); progress-based
+        # ones are fired from the pose callback.
+        for cfg in self._panel_failure_cfg:
+            if 'at_progress' in cfg:
+                print(f'[reinspect] panel failure scheduled at progress '
+                      f'{float(cfg["at_progress"]):.0%}', flush=True)
+                continue
+            delay = float(cfg.get('delay', 30.0))
+            def _trigger_reinspect(cfg=cfg, delay=delay):
+                time.sleep(delay)
+                with self._lock:
+                    self._pending_reinspect.append(cfg)
+                self._reinspect_event.set()
+            threading.Thread(target=_trigger_reinspect, daemon=True).start()
+            print(f'[reinspect] panel failure scheduled in {delay:.1f}s', flush=True)
+
+        while not self._done_event.is_set():
+            if self._failure_event.is_set():
+                self._do_replan()
+            if self._reinspect_event.is_set():
+                self._do_reinspect()
+            time.sleep(0.05)
+
         spin_thread.join(timeout=5.0)
 
     def destroy(self) -> None:
@@ -324,6 +532,15 @@ def main() -> int:
     parser.add_argument("--verbose", action="store_true")
     parser.add_argument("--no-panels", action="store_true",
                         help="Skip publishing solar panel markers to the AR overlay")
+    parser.add_argument("--use-powell", action="store_true",
+                        help="Optimise BINPAT UAV weights with Powell's method to minimise makespan")
+    parser.add_argument("--replan", choices=["full", "local", "none"], default="full",
+                        help="Type I recovery: full repartition of all unvisited waypoints "
+                             "(Luna et al. 2024), local split of the failed drone's waypoints, "
+                             "or none (no reassignment)")
+    parser.add_argument("--replan-phi", type=float, default=math.inf,
+                        help="Eq. 11 threshold: execute the full repartition W_N only if "
+                             "C(W_O)/C(W_N) <= phi (default inf: always)")
     args = parser.parse_args()
 
     with open(args.mission, "r", encoding="utf-8") as handle:
@@ -333,20 +550,59 @@ def main() -> int:
     max_wp_distance = payload.get("max_wp_distance")
     if max_wp_distance is not None:
         max_wp_distance = float(max_wp_distance)
-    filter_collinear = bool(payload.get("filter_collinear", True))
+    filter_collinear = bool(payload.get("filter_collinear", False))
     uav_names = [str(u) for u in payload["uavList"]]
     failure_cfg = payload.get('failure_injection') or {}
+    panel_failure_cfg = payload.get('panel_failure_injection') or []
+    if isinstance(panel_failure_cfg, dict):
+        panel_failure_cfg = [panel_failure_cfg]
 
     import rclpy
     rclpy.init()
 
     initial_positions = read_initial_positions(uav_names, args.use_sim_time, args.verbose)
-    _, mission = MissionInterpreter.planner(0, payload, use_cartesian, initial_positions, max_wp_distance, filter_collinear)
+    _, mission = MissionInterpreter.planner(0, payload, use_cartesian, initial_positions, max_wp_distance, filter_collinear, use_powell=args.use_powell)
     flight = build_flight_plan(mission, takeoff_height)
 
-    node = MissionExecutorNode(flight, failure_cfg, takeoff_height, args.use_sim_time)
+    # 'at_waypoint': 'random' can only be resolved here, once each drone's real
+    # waypoint count is known. Skip for entries that use at_progress instead.
+    for name, cfg in failure_cfg.items():
+        if 'at_progress' in cfg:
+            print(f'[failure] {name}: will fire at fleet progress '
+                  f'{float(cfg["at_progress"]):.0%}', flush=True)
+        elif cfg.get('at_waypoint') == 'random':
+            n_wps = len(flight[name]['waypoints'])
+            cfg['at_waypoint'] = random.randint(1, max(1, n_wps // 2))
+            print(f'[failure] {name}: randomly selected at_waypoint={cfg["at_waypoint"]} '
+                  f'(of {n_wps})', flush=True)
+
+    node = MissionExecutorNode(flight, failure_cfg, takeoff_height, args.use_sim_time,
+                               panel_failure_cfg=panel_failure_cfg,
+                               use_powell=args.use_powell,
+                               replan=args.replan, replan_phi=args.replan_phi,
+                               coverage_wps=collect_waypoints(mission))
 
     if not args.no_panels:
+        # Orientation from the first Area layer — determines panel yaw in RViz.
+        panel_orientation = 90.0
+        for _layer in payload.get('layers', []):
+            if _layer.get('name') == 'Area' and 'orientation' in _layer:
+                panel_orientation = float(_layer['orientation'])
+                break
+
+        # Arena bounds from area polygon vertices across all layers.
+        _xs = [v[0] for _l in payload.get('layers', []) if _l.get('name') == 'Area'
+               for v in _l.get('values', [])]
+        _ys = [v[1] for _l in payload.get('layers', []) if _l.get('name') == 'Area'
+               for v in _l.get('values', [])]
+        if _xs and _ys:
+            _margin = 4.0
+            arena_size_x = (max(_xs) - min(_xs)) + _margin
+            arena_size_y = (max(_ys) - min(_ys)) + _margin
+        else:
+            arena_size_x = arena_size_y = 30.0
+        publish_ground_marker(node._node, arena_size_x, arena_size_y)
+
         all_waypoints = []
         for _uav, legs in mission.items():
             for leg in legs:
@@ -358,7 +614,7 @@ def main() -> int:
                 for point in points:
                     if float(point[2]) > GROUND_Z:
                         all_waypoints.append([float(point[0]), float(point[1]), float(point[2])])
-        publish_panel_markers(node._node, all_waypoints)
+        publish_panel_markers(node._node, all_waypoints, orientation=panel_orientation)
 
         drone_waypoints = {
             name: [wp[0] for wp in plan['waypoints']]

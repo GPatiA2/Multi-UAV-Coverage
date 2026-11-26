@@ -1,0 +1,51 @@
+runs:
+- name: multi_drone_failure_multi_drone_failure_count4_centralized_r1
+  world_file: config/exp_config/multi_drone_failure/multi_drone_failure_count4.yaml
+  mission_file: missions/multi_drone_failure/multi_drone_failure_count4.yaml
+  mode: centralized
+  times: 1
+  failure:
+  - drone: drone3
+    delay: 40.86
+  - drone: drone2
+    delay: 62.86
+- name: multi_drone_failure_multi_drone_failure_count4_centralized_r2
+  world_file: config/exp_config/multi_drone_failure/multi_drone_failure_count4.yaml
+  mission_file: missions/multi_drone_failure/multi_drone_failure_count4.yaml
+  mode: centralized
+  times: 1
+  failure:
+  - drone: drone1
+    delay: 33.91
+  - drone: drone0
+    delay: 43.91
+- name: multi_drone_failure_multi_drone_failure_count4_centralized_r3
+  world_file: config/exp_config/multi_drone_failure/multi_drone_failure_count4.yaml
+  mission_file: missions/multi_drone_failure/multi_drone_failure_count4.yaml
+  mode: centralized
+  times: 1
+  failure:
+  - drone: drone1
+    delay: 43.08
+  - drone: drone2
+    delay: 56.07
+- name: multi_drone_failure_multi_drone_failure_count4_centralized_r4
+  world_file: config/exp_config/multi_drone_failure/multi_drone_failure_count4.yaml
+  mission_file: missions/multi_drone_failure/multi_drone_failure_count4.yaml
+  mode: centralized
+  times: 1
+  failure:
+  - drone: drone2
+    delay: 37.02
+  - drone: drone3
+    delay: 48.02
+- name: multi_drone_failure_multi_drone_failure_count4_centralized_r5
+  world_file: config/exp_config/multi_drone_failure/multi_drone_failure_count4.yaml
+  mission_file: missions/multi_drone_failure/multi_drone_failure_count4.yaml
+  mode: centralized
+  times: 1
+  failure:
+  - drone: drone0
+    delay: 49.05
+  - drone: drone3
+    delay: 61.05

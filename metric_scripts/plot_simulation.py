@@ -38,9 +38,10 @@ import yaml
 
 # -- Defaults ------------------------------------------------------------------
 SCRIPT_DIR = Path(__file__).parent
-BAG_ROOT = SCRIPT_DIR / 'rosbag' / 'rosbags'
-MISSION_FILE = SCRIPT_DIR / 'begin5_mission.py'
-WORLD_FILE = SCRIPT_DIR / 'config' / 'world5drones_solar.yaml'
+PROJECT_DIR = SCRIPT_DIR.parent
+BAG_ROOT = PROJECT_DIR / 'rosbag' / 'rosbags'
+MISSION_FILE = PROJECT_DIR / 'begin5_mission.py'
+WORLD_FILE = PROJECT_DIR / 'config' / 'world5drones_solar.yaml'
 
 ARENA_HALF = 10.0  # arena spans [-10, 10] x [-10, 10] m
 

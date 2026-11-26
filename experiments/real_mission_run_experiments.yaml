@@ -1,0 +1,7 @@
+runs:
+- name: real_mission_run
+  mission_dir: missions/real_mission_run
+  world_dir: config/exp_config/real_mission_run
+  mode: decentralized
+  failure:
+    drone: drone1

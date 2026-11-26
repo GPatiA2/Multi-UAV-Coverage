@@ -1,0 +1,84 @@
+# Assignment file: vtop6_rosbag_waypoints.yaml
+# Edit assignments: move waypoint names between drone lists to reassign.
+# Waypoint coordinates are defined once under "waypoints:" — never duplicate them.
+
+takeoff_height: 1.5
+takeoff_timeout: 30.0
+mission_id: 0
+
+waypoints:
+  wp_0: {x: -1, y: 3}
+  wp_1: {x: 0, y: 3}
+  wp_2: {x: 1, y: 3}
+  wp_3: {x: 2, y: 3}
+  wp_4: {x: 3, y: 3}
+  wp_5: {x: 3, y: 2.1665}
+  wp_6: {x: 2, y: 2.1665}
+  wp_7: {x: 1, y: 2.1665}
+  wp_8: {x: 0, y: 2.1665}
+  wp_9: {x: -1, y: 2.1665}
+  wp_10: {x: -1, y: 1.333}
+  wp_11: {x: 0, y: 1.333}
+  wp_12: {x: 1, y: 1.333}
+  wp_13: {x: 2, y: 1.333}
+  wp_14: {x: 3, y: 1.333}
+  wp_15: {x: -1, y: -0.334}
+  wp_16: {x: 0, y: -0.334}
+  wp_17: {x: 1, y: -0.334}
+  wp_18: {x: 2, y: -0.334}
+  wp_19: {x: 3, y: -0.334}
+  wp_20: {x: 3, y: 0.4995}
+  wp_21: {x: 2, y: 0.4995}
+  wp_22: {x: 1, y: 0.4995}
+  wp_23: {x: 0, y: 0.4995}
+  wp_24: {x: -1, y: 0.4995}
+  wp_25: {x: -1, y: -2}
+  wp_26: {x: 0, y: -2}
+  wp_27: {x: 1, y: -2}
+  wp_28: {x: 2, y: -2}
+  wp_29: {x: 3, y: -2}
+  wp_30: {x: 3, y: -1.1665}
+  wp_31: {x: 2, y: -1.1665}
+  wp_32: {x: 1, y: -1.1665}
+  wp_33: {x: 0, y: -1.1665}
+  wp_34: {x: -1, y: -1.1665}
+
+assignments:
+  drone0:
+    - wp_3
+    - wp_4
+    - wp_5
+    - wp_6
+    - wp_14
+    - wp_18
+    - wp_19
+    - wp_20
+    - wp_28
+    - wp_29
+    - wp_30
+    - wp_31
+  drone1:
+    - wp_12
+    - wp_13
+    - wp_16
+    - wp_17
+    - wp_21
+    - wp_22
+    - wp_23
+    - wp_26
+    - wp_27
+    - wp_32
+    - wp_33
+  drone2:
+    - wp_0
+    - wp_1
+    - wp_2
+    - wp_7
+    - wp_8
+    - wp_9
+    - wp_10
+    - wp_11
+    - wp_15
+    - wp_24
+    - wp_25
+    - wp_34

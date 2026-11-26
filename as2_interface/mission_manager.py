@@ -53,6 +53,73 @@ def _densify_path(waypoints: list, max_dist: float) -> list:
     return result
 
 
+def _flip_to_nearest_end(points: list, start_pos: list) -> list:
+    """Return points or its reverse so the closest end to start_pos comes first."""
+    if len(points) < 2 or None in start_pos[:2]:
+        return points
+    d_first = (points[0][0] - start_pos[0]) ** 2 + (points[0][1] - start_pos[1]) ** 2
+    d_last  = (points[-1][0] - start_pos[0]) ** 2 + (points[-1][1] - start_pos[1]) ** 2
+    return list(reversed(points)) if d_last < d_first else points
+
+
+def _col_aware_reorder(points: list, start_pos: list,
+                       theta_deg: float, spacing: float) -> list:
+    """Reorder waypoints into the same column-by-column serpentine the KB handler uses.
+
+    Groups points by their coordinate perpendicular to the sweep direction
+    (col_coord), then sweeps each group in order along the sweep direction
+    (along_coord), alternating direction between groups (boustrophedon).
+
+    At theta=90°: col_coord = -y, along_coord = x  → horizontal E-W bands.
+    At theta=0°:  col_coord =  x, along_coord = y  → vertical N-S strips.
+    """
+    if not points or None in start_pos[:2]:
+        return points
+
+    theta = math.radians(theta_deg)
+    cos_t, sin_t = math.cos(theta), math.sin(theta)
+
+    def _coords(x: float, y: float):
+        return x * cos_t - y * sin_t, x * sin_t + y * cos_t
+
+    annotated = sorted(
+        ((*_coords(p[0], p[1]), p) for p in points),
+        key=lambda t: t[0],
+    )
+
+    cols: list = []
+    current = [annotated[0]]
+    for item in annotated[1:]:
+        if abs(item[0] - current[-1][0]) <= spacing / 2:
+            current.append(item)
+        else:
+            cols.append(current)
+            current = [item]
+    cols.append(current)
+
+    for col in cols:
+        col.sort(key=lambda t: t[1])
+
+    sc, _ = _coords(start_pos[0], start_pos[1])
+    cols.sort(key=lambda col: abs(sum(t[0] for t in col) / len(col) - sc))
+
+    path: list = []
+    prev_end = start_pos
+    forward = True
+    for col in cols:
+        ordered = col if forward else list(reversed(col))
+        first_pt, last_pt = ordered[0][2], ordered[-1][2]
+        d_first = (first_pt[0] - prev_end[0]) ** 2 + (first_pt[1] - prev_end[1]) ** 2
+        d_last  = (last_pt[0]  - prev_end[0]) ** 2 + (last_pt[1]  - prev_end[1]) ** 2
+        if d_last < d_first:
+            ordered = list(reversed(ordered))
+        path.extend(t[2] for t in ordered)
+        prev_end = path[-1]
+        forward = not forward
+
+    return path
+
+
 class MissionInterpreter():
     """ Mission Interpreter """
     use_cartesian_coordinates = False
@@ -86,7 +153,7 @@ class MissionInterpreter():
     @staticmethod
     def planner(mission_id: str, mission_info: dict, use_cartesian_coordinates: bool = False,
                 initial_positions: dict = None, max_wp_distance: float = None,
-                filter_collinear: bool = True) -> dict:
+                filter_collinear: bool = False, use_powell: bool = False) -> dict:
         """Convert Aerostack UI mission to ROS mission
 
         Args:
@@ -100,8 +167,11 @@ class MissionInterpreter():
                 each Area path segment so that no two consecutive points are farther
                 apart than this distance (metres). None disables densification.
             filter_collinear (bool): If True, collinear waypoints along each street pass
-                are removed (default). Set False (via mission field filter_collinear: false)
-                to keep all wpSpace-generated intermediate points.
+                are removed. Default False, since each wpSpace-generated point is a
+                distinct inspection target (e.g. one solar panel), not a redundant nav
+                waypoint — removing "collinear" ones silently skips inspecting them.
+                Set True (via mission field filter_collinear: true) only if waypoints
+                are pure navigation points where skipping collinear ones is safe.
         """
 
         send_mission = {
@@ -122,7 +192,7 @@ class MissionInterpreter():
         for layer in mission_info['layers']:
             send_layer, mission, new_last_position = MissionInterpreter.layer_interpreter(
                 layer, mission, last_position, first_uav, mission_info, use_cartesian_coordinates,
-                max_wp_distance, filter_collinear)
+                max_wp_distance, filter_collinear, use_powell=use_powell)
 
             for uav in new_last_position:
                 last_position[uav] = new_last_position[uav]
@@ -134,7 +204,8 @@ class MissionInterpreter():
     @staticmethod
     def layer_interpreter(layer: dict, mission: dict, last_position: dict,
                           first_uav: str, mission_info: dict, use_cartesian_coordinates: bool = False,
-                          max_wp_distance: float = None, filter_collinear: bool = True) -> tuple:
+                          max_wp_distance: float = None, filter_collinear: bool = False,
+                          use_powell: bool = False) -> tuple:
         """ Layer interpreter """
 
         name = layer['name']
@@ -177,12 +248,20 @@ class MissionInterpreter():
 
         elif name == 'Area':
 
+            index = mission_info['layers'].index(layer)
+
             if uav_list[0] == 'auto':
-                uav_list_aux = mission_info['uavList']
+                all_drones = mission_info['uavList']
+                n_area_layers = sum(1 for l in mission_info['layers'] if l.get('name') == 'Area')
+                area_idx = sum(1 for l in mission_info['layers'][:index] if l.get('name') == 'Area')
+                if n_area_layers >= len(all_drones):
+                    # One area layer per drone (round-robin): matches auction proximity assignment.
+                    uav_list_aux = [all_drones[area_idx % len(all_drones)]]
+                else:
+                    # Fewer areas than drones: let binpat distribute all drones across the area.
+                    uav_list_aux = all_drones
             else:
                 uav_list_aux = uav_list
-
-            index = mission_info['layers'].index(layer)
             range_to_end = range(index+1, len(mission_info['layers']))
             sublist = [mission_info['layers'][i] for i in range_to_end]
 
@@ -197,7 +276,7 @@ class MissionInterpreter():
 
             next_position = MissionInterpreter.get_next_position(
                 sublist, mission, last_position, first_uav, mission_info, use_cartesian_coordinates,
-                max_wp_distance, filter_collinear)
+                max_wp_distance, filter_collinear, use_powell=use_powell)
 
             # area_path = MissionInterpreter.swarm_planning(
             #     uav_list_aux, last_position, next_position, height,
@@ -224,7 +303,8 @@ class MissionInterpreter():
                     float(street_spacing),
                     float(wp_space),
                     theta,
-                    filter_path_waypoints=filter_collinear)
+                    filter_path_waypoints=filter_collinear,
+                    use_powell=use_powell)
             else:
                 uavs_path = Swarm.swarm_planning_gps(
                     uavs_state,
@@ -234,14 +314,20 @@ class MissionInterpreter():
                     float(street_spacing),
                     float(wp_space),
                     theta,
-                    filter_path_waypoints=filter_collinear)
+                    filter_path_waypoints=filter_collinear,
+                    use_powell=use_powell)
 
             area_path = {}
             for uav_path, uav in zip(uavs_path, uav_list_aux):
                 path = uav_path
+                drone_start = path[0]
+                drone_end = path[-1]
+                inspection = path[1:-1]
                 if max_wp_distance is not None:
-                    path = _densify_path(path, max_wp_distance)
-                area_path[uav] = path
+                    inspection = _densify_path(inspection, max_wp_distance)
+                inspection = _flip_to_nearest_end(
+                    inspection, uavs_state[uav]['initial_position'])
+                area_path[uav] = [drone_start] + inspection + [drone_end]
 
             send_layer['uavPath'] = {}
             for uav in uav_list_aux:
@@ -262,7 +348,8 @@ class MissionInterpreter():
     @staticmethod
     def get_next_position(sublist: list, mission: list, last_position: list,
                           first_uav: str, mission_info: dict, use_cartesian_coordinates: bool = True,
-                          max_wp_distance: float = None, filter_collinear: bool = True) -> dict:
+                          max_wp_distance: float = None, filter_collinear: bool = False,
+                          use_powell: bool = False) -> dict:
         """ Get next position """
         mission_aux = copy.deepcopy(mission)
         last_position_aux = copy.deepcopy(last_position)
@@ -278,7 +365,8 @@ class MissionInterpreter():
             send_layer, mission, last_position = MissionInterpreter.layer_interpreter(
                 layer, mission_aux, last_position_aux, first_uav, mission_info,
                 use_cartesian_coordinates,
-                max_wp_distance=max_wp_distance, filter_collinear=filter_collinear)
+                max_wp_distance=max_wp_distance, filter_collinear=filter_collinear,
+                use_powell=use_powell)
 
             for uav in last_position:
                 if last_position_flag[uav] == False:

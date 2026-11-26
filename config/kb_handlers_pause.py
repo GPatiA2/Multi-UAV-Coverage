@@ -18,6 +18,8 @@ Expected KB facts:
 """
 
 import json
+import threading
+import time
 
 from as2_msgs.msg import MissionUpdate
 from as2_python_api.kb_monitor.kb_event_handler import KBHandlerContext
@@ -70,16 +72,35 @@ def on_auction_started(bindings: list, ctx: KBHandlerContext) -> None:
     print(f'[kb_monitor] {ctx.drone_namespace}: auction started - mission paused')
 
 
+def _send_land_mission(ctx: KBHandlerContext) -> None:
+    """Send an EXECUTE mission that only lands the drone (no re-auction)."""
+    mission = {'target': ctx.drone_namespace, 'plan': [{'behavior': 'land', 'args': {}}]}
+    exec_msg = MissionUpdate()
+    exec_msg.drone_id = ctx.drone_namespace
+    exec_msg.mission_id = 2
+    exec_msg.action = MissionUpdate.EXECUTE
+    exec_msg.mission = json.dumps(mission)
+    ctx.publish_mission_update(exec_msg)
+    print(f'[kb_monitor] {ctx.drone_namespace}: sent land-only mission')
+
+
 def on_drone_failure(bindings: list, ctx: KBHandlerContext) -> None:
-    """Pause the current mission and re-auction the assigned points to the remaining drones."""
-    # Pause the current mission
+    """Spawn a recovery thread so the KB monitor callback returns immediately."""
+    failed_drone = bindings[0]['drone']
+    threading.Thread(target=_do_failure_recovery, args=(ctx, failed_drone), daemon=True).start()
+
+
+def _do_failure_recovery(ctx: KBHandlerContext, failed_drone: str) -> None:
+    if ctx.drone_namespace != failed_drone:
+        return
     mid = ctx.mission_status.mission_id if ctx.mission_status else 0
-    pause_msg = MissionUpdate()
-    pause_msg.drone_id = ctx.drone_namespace
-    pause_msg.mission_id = mid
-    pause_msg.action = MissionUpdate.PAUSE
-    ctx.publish_mission_update(pause_msg)
-    print(f'[kb_monitor] {ctx.drone_namespace}: drone failure detected - mission paused')
+    stop_msg = MissionUpdate()
+    stop_msg.drone_id = ctx.drone_namespace
+    stop_msg.mission_id = mid
+    stop_msg.action = MissionUpdate.STOP
+    ctx.publish_mission_update(stop_msg)
+    print(f'[kb_monitor] {ctx.drone_namespace}: drone failure detected - mission stopped')
+    time.sleep(3.0)  # wait for in-flight gotos to reach their waypoints (travel time can be 1-3s)
 
     # Query the KB for all points previously assigned to this drone
     assigned = ctx.query(
@@ -120,13 +141,18 @@ def on_drone_failure(bindings: list, ctx: KBHandlerContext) -> None:
         print(
             f'[kb_monitor] {ctx.drone_namespace}: no assigned points found, nothing to re-auction'
         )
+        _send_land_mission(ctx)
         return
 
     # Discover active drones from the ROS graph, exclude the failing drone
-    bidders = [ns for ns in ctx.get_active_namespaces() if ns != ctx.drone_namespace]
+    failed_drones = {b['drone'] for b in ctx.query(['?drone droneStatus ?s'])
+                     if b.get('s') == 'failed'}
+    bidders = [ns for ns in ctx.get_active_namespaces()
+               if ns != ctx.drone_namespace and ns not in failed_drones]
 
     if not bidders:
         print(f'[kb_monitor] {ctx.drone_namespace}: no available bidders for re-auction')
+        _send_land_mission(ctx)
         return
 
     # Build AuctionItem-compatible element list from the assigned points
@@ -175,6 +201,15 @@ def on_drone_failure(bindings: list, ctx: KBHandlerContext) -> None:
         f'[kb_monitor] {ctx.drone_namespace}: sent re-auction mission '
         f'for {len(elements)} point(s) to bidders {bidders}'
     )
+
+    started_gotos = ctx.query(['?goto status started'])
+    for r in started_gotos:
+        ctx.remove_fact(f"{r['goto']} status started")
+        ctx.remove_fact(f"{r['goto']} to ?p")
+    if started_gotos:
+        print(
+            f'[kb_monitor] {ctx.drone_namespace}: cleared {len(started_gotos)} stale goto started fact(s)'
+        )
 
 
 def on_panel_anomaly(bindings: list, ctx: KBHandlerContext) -> None:

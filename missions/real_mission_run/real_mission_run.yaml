@@ -1,0 +1,88 @@
+status: request
+id: real_mission_run
+use_cartesian_coordinates: true
+takeoff_height: 1.5
+max_wp_distance: null
+uavList:
+- drone0
+- drone1
+- drone2
+layers:
+- name: Area
+  uavList:
+  - auto
+  height: 1.0
+  speed: 1.0
+  algorithm: back_and_force
+  streetSpacing: 2.0
+  wpSpace: 1.0
+  orientation: 90.0
+  values:
+  - - -6.5
+    - 2.167
+  - - 6.5
+    - 2.167
+  - - 6.5
+    - 6.5
+  - - -6.5
+    - 6.5
+- name: Area
+  uavList:
+  - auto
+  height: 1.0
+  speed: 1.0
+  algorithm: back_and_force
+  streetSpacing: 2.0
+  wpSpace: 1.0
+  orientation: 90.0
+  values:
+  - - -6.5
+    - -2.166
+  - - 6.5
+    - -2.166
+  - - 6.5
+    - 2.167
+  - - -6.5
+    - 2.167
+- name: Area
+  uavList:
+  - auto
+  height: 1.0
+  speed: 1.0
+  algorithm: back_and_force
+  streetSpacing: 2.0
+  wpSpace: 1.0
+  orientation: 90.0
+  values:
+  - - -6.5
+    - -6.5
+  - - 6.5
+    - -6.5
+  - - 6.5
+    - -2.167
+  - - -6.5
+    - -2.167
+- name: LandPoint
+  uavList:
+  - drone0
+  height: 0.0
+  speed: 1.0
+  values:
+  - 0.0
+  - 0.0
+- name: LandPoint
+  uavList:
+  - drone1
+  height: 0.0
+  speed: 1.0
+  values:
+  - 0.0
+  - 0.0
+- name: LandPoint
+  uavList:
+  - drone2
+  height: 0.0
+  speed: 1.0
+  values:
+  - 0.0
+  - 0.0

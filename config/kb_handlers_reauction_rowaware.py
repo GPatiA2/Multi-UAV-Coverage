@@ -246,18 +246,15 @@ def on_panel_anomaly(bindings: list, ctx: KBHandlerContext) -> None:
 
     ``panelStatus anomaly`` propagates to every drone's KB, so this handler
     fires on all drones.  Only the drone that currently owns the failed panel
-    (coordinator) takes action; non-coordinators send STOP and return, waiting
-    for ``on_auction_started`` to pause them and ``on_auction_completed`` to
-    resume them with their original (untouched) assignments.
+    (coordinator) takes action.
+
+    Non-coordinators do NOT stop themselves here — they will be paused by
+    ``on_auction_started`` when the coordinator broadcasts the auction.  Stopping
+    unconditionally caused permanent stalls when the fact was injected only into a
+    non-owner drone's KB (no coordinator ever fired → no auction → drone stuck).
     """
     panel_id = bindings[0]['panel']
     mid = ctx.mission_status.mission_id if ctx.mission_status else 0
-
-    pause_msg = MissionUpdate()
-    pause_msg.drone_id = ctx.drone_namespace
-    pause_msg.mission_id = mid
-    pause_msg.action = MissionUpdate.STOP
-    ctx.publish_mission_update(pause_msg)
 
     panel_result = ctx.query([
         f'{panel_id} assignedTo {ctx.drone_namespace}',
@@ -266,10 +263,15 @@ def on_panel_anomaly(bindings: list, ctx: KBHandlerContext) -> None:
     ])
 
     if not panel_result:
-        print(f'[kb_monitor] {ctx.drone_namespace}: panel anomaly — not coordinator, waiting for re-auction')
+        print(f'[kb_monitor] {ctx.drone_namespace}: panel anomaly for {panel_id} — not coordinator, no action')
         return
 
-    # --- Coordinator path ---
+    # --- Coordinator path: stop own mission, then launch re-auction ---
+    stop_msg = MissionUpdate()
+    stop_msg.drone_id = ctx.drone_namespace
+    stop_msg.mission_id = mid
+    stop_msg.action = MissionUpdate.STOP
+    ctx.publish_mission_update(stop_msg)
     panel_x = float(panel_result[0]['x'])
     panel_y = float(panel_result[0]['y'])
 
@@ -327,6 +329,21 @@ def on_auction_completed(bindings: list, ctx: KBHandlerContext) -> None:
 
     print(f'[kb_monitor] {ctx.drone_namespace}: removing auctionStatus facts from KB')
     ctx.remove_fact(f'{ctx.drone_namespace} auctionStatus ?status')
+
+    # If a drone raced through an anomalous panel before the STOP landed, its
+    # goto-finished record would cause on_auction_completed to skip re-inspection.
+    # Fix: strip those records now so the panel is included in the new mission.
+    anomaly_panels = ctx.query([
+        '?panel panelStatus anomaly',
+        f'?panel assignedTo {ctx.drone_namespace}',
+    ])
+    for r in anomaly_panels:
+        stale = ctx.query([f'?goto to {r["panel"]}', '?goto status finished'])
+        for sg in stale:
+            ctx.remove_fact(f"{sg['goto']} status finished")
+            ctx.remove_fact(f"{sg['goto']} to {r['panel']}")
+        ctx.remove_fact(f"{r['panel']} panelStatus anomaly")
+        print(f'[kb_monitor] {ctx.drone_namespace}: cleared race-condition finished record(s) for anomaly panel {r["panel"]}')
 
     assigned = ctx.query(
         [

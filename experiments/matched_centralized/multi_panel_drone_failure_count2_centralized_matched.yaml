@@ -1,0 +1,56 @@
+runs:
+- name: multi_panel_drone_failure_multi_panel_drone_failure_count2_centralized_r1
+  world_file: config/exp_config/multi_panel_drone_failure/multi_panel_drone_failure_count2.yaml
+  mission_file: missions/multi_panel_drone_failure/multi_panel_drone_failure_count2.yaml
+  mode: centralized
+  times: 1
+  failure:
+    drone: drone0
+    delay: 97.4
+  reinspect:
+    delay: 40.4
+    lookback: 3
+- name: multi_panel_drone_failure_multi_panel_drone_failure_count2_centralized_r2
+  world_file: config/exp_config/multi_panel_drone_failure/multi_panel_drone_failure_count2.yaml
+  mission_file: missions/multi_panel_drone_failure/multi_panel_drone_failure_count2.yaml
+  mode: centralized
+  times: 1
+  failure:
+    drone: drone0
+    delay: 55.38
+  reinspect:
+    delay: 78.38
+    lookback: 3
+- name: multi_panel_drone_failure_multi_panel_drone_failure_count2_centralized_r3
+  world_file: config/exp_config/multi_panel_drone_failure/multi_panel_drone_failure_count2.yaml
+  mission_file: missions/multi_panel_drone_failure/multi_panel_drone_failure_count2.yaml
+  mode: centralized
+  times: 1
+  failure:
+    drone: drone1
+    delay: 92.43
+  reinspect:
+    delay: 67.43
+    lookback: 3
+- name: multi_panel_drone_failure_multi_panel_drone_failure_count2_centralized_r4
+  world_file: config/exp_config/multi_panel_drone_failure/multi_panel_drone_failure_count2.yaml
+  mission_file: missions/multi_panel_drone_failure/multi_panel_drone_failure_count2.yaml
+  mode: centralized
+  times: 1
+  failure:
+    drone: drone0
+    delay: 55.39
+  reinspect:
+    delay: 117.39
+    lookback: 3
+- name: multi_panel_drone_failure_multi_panel_drone_failure_count2_centralized_r5
+  world_file: config/exp_config/multi_panel_drone_failure/multi_panel_drone_failure_count2.yaml
+  mission_file: missions/multi_panel_drone_failure/multi_panel_drone_failure_count2.yaml
+  mode: centralized
+  times: 1
+  failure:
+    drone: drone0
+    delay: 98.4
+  reinspect:
+    delay: 53.4
+    lookback: 3

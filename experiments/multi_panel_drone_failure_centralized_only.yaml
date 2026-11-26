@@ -1,0 +1,18 @@
+runs:
+- name: multi_panel_drone_failure
+  world_dir: config/exp_config/multi_panel_drone_failure
+  mission_dir: missions/multi_panel_drone_failure
+  modes:
+  - centralized
+  times: 5
+  failure:
+    drone: random
+    at_waypoint: random
+    delay: random
+    min_delay: 20.0
+    max_delay: 50.0
+  reinspect:
+    waypoint: random
+    delay: random
+    min_delay: 20.0
+    max_delay: 150.0

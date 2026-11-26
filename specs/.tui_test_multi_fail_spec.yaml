@@ -1,0 +1,47 @@
+name: test_multi_fail
+arena:
+  half: 9.0
+drones:
+  count: 2
+  start:
+    strategy: left_edge
+    x: -10.0
+areas:
+  layout: strip_areas
+  prefix: area
+  count: 3
+  axis: y
+mission:
+  takeoff_height: 5.0
+world:
+  street_spacing: 2.0
+  wp_space: 2.5
+  height: 5.0
+  speed: 2.0
+  orientation: 90.0
+output:
+  world_dir: config/
+  mission_dir: missions/
+experiment:
+  modes:
+  - centralized
+  - decentralized
+  failure:
+  - drone: random
+    at_waypoint: random
+    delay: random
+    max_delay: 120.0
+  - drone: random
+    at_waypoint: random
+    delay: random
+    max_delay: 150.0
+  reinspect:
+    waypoint: random
+    delay: random
+    max_delay: 160.0
+sweep:
+- param: drones.count
+  values:
+  - 2
+  - 3
+  - 4

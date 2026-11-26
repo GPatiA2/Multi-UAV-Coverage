@@ -34,14 +34,15 @@ import json
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple, Union
 
 import numpy as np
 import yaml
 
 SCRIPT_DIR = Path(__file__).parent
-BAG_ROOT = SCRIPT_DIR / 'rosbag' / 'rosbags'
-WORLD_FILE = SCRIPT_DIR / 'config' / 'world5drones_solar.yaml'
+PROJECT_DIR = SCRIPT_DIR.parent
+BAG_ROOT = PROJECT_DIR / 'rosbag' / 'rosbags'
+WORLD_FILE = PROJECT_DIR / 'config' / 'world5drones_solar.yaml'
 
 DRONE_STARTS_DEFAULT = {
     'drone0': (-9.0,  2.0),
@@ -74,6 +75,8 @@ class DroneRecord:
     mission_update_actions: List[Tuple[float, int]] = field(default_factory=list)
     # accumulated planned waypoints as [x, y, z], deduplicated by rounded position
     planned_waypoints: List[List[float]] = field(default_factory=list)
+    # rounded position -> (first-assignment timestamp, [x, y, z])
+    wp_assigned: Dict[Tuple[float, float], Tuple[float, List[float]]] = field(default_factory=dict)
     # (timestamp_s, predicate, object) triples from kb/add_fact, e.g.
     # ('auctionStatus', 'started') or ('droneStatus', 'failed')
     kb_events: List[Tuple[float, str, str]] = field(default_factory=list)
@@ -173,13 +176,13 @@ def read_bag(bag_path: Path, drones: List[str]) -> Dict[str, DroneRecord]:
                         for wp in args['path']:
                             x, y, z = float(wp[0]), float(wp[1]), float(wp[2])
                             key = (round(x, 1), round(y, 1))
-                            _wp_seen[ns].setdefault(key, [x, y, z])
+                            _wp_seen[ns].setdefault(key, (t, [x, y, z]))
                     elif behavior in ('go_to', 'collision_avoidance'):
                         x = float(args.get('x', 0.0))
                         y = float(args.get('y', 0.0))
                         z = float(args.get('z', 1.0))
                         key = (round(x, 1), round(y, 1))
-                        _wp_seen[ns].setdefault(key, [x, y, z])
+                        _wp_seen[ns].setdefault(key, (t, [x, y, z]))
             except (json.JSONDecodeError, KeyError, TypeError, IndexError):
                 pass
 
@@ -191,7 +194,8 @@ def read_bag(bag_path: Path, drones: List[str]) -> Dict[str, DroneRecord]:
                 records[ns].kb_events.append((t, parts[1], parts[2]))
 
     for ns in drones:
-        records[ns].planned_waypoints = list(_wp_seen[ns].values())
+        records[ns].wp_assigned = dict(_wp_seen[ns])
+        records[ns].planned_waypoints = [xyz for _, xyz in _wp_seen[ns].values()]
 
     return records
 
@@ -256,19 +260,49 @@ def makespan(records: Dict[str, DroneRecord]) -> float:
     return float(max(ends) - min(starts))
 
 
-def capacity_utilization(records: Dict[str, DroneRecord]) -> Optional[float]:
+def _capacity_counts(records: Dict[str, DroneRecord],
+                     failed_drones: Optional[List[str]] = None) -> Tuple[int, int]:
+    """
+    Returns (visited_total, assigned_total) for capacity_utilization().
+
+    Each unique (x, y) position counts as one task regardless of how many
+    drones were assigned it (re-auction reassignment or shared area boundary).
+    Visited is checked against the pooled poses of all drones that had the
+    position in their mission plan.
+    """
+    by_key: Dict[Tuple[float, float], Tuple[List[float], set]] = {}
+    for ns, r in records.items():
+        for key, (t, xyz) in r.wp_assigned.items():
+            if key not in by_key:
+                by_key[key] = (xyz, set())
+            by_key[key][1].add(ns)
+
+    assigned_total = 0
+    visited_total = 0
+    for xyz, namespaces in by_key.values():
+        pool_poses = [p for ns in namespaces for p in records[ns].poses]
+        assigned_total += 1
+        visited_total += count_visited(pool_poses, [xyz])
+
+    return visited_total, assigned_total
+
+
+def capacity_utilization(records: Dict[str, DroneRecord],
+                         failed_drone: Optional[Union[str, List[str]]] = None) -> Optional[float]:
     """
     productivity     = total waypoints visited / makespan
     max_productivity = total waypoints assigned / makespan
     utilization      = productivity / max_productivity = visited / assigned
     """
-    total_assigned = sum(len(r.planned_waypoints) for r in records.values())
-    if total_assigned == 0:
-        return None
-    total_visited = sum(
-        count_visited(r.poses, r.planned_waypoints) for r in records.values()
+    failed_list = (
+        [] if failed_drone is None
+        else [failed_drone] if isinstance(failed_drone, str)
+        else list(failed_drone)
     )
-    return float(total_visited / total_assigned)
+    visited_total, assigned_total = _capacity_counts(records, failed_list or None)
+    if assigned_total == 0:
+        return None
+    return float(visited_total / assigned_total)
 
 
 def jains_fairness(values: List[float]) -> float:
@@ -281,37 +315,57 @@ def jains_fairness(values: List[float]) -> float:
 
 def auction_convergence(records: Dict[str, DroneRecord]) -> Optional[float]:
     """
-    Mean auction duration: time from 'auctionStatus started' to 'auctionStatus
-    completed' KB facts, per drone (averaged over every auction round seen).
+    Pure protocol latency per auction invocation: time from when an auction
+    is triggered (earliest auctionStatus 'started' across all drones) to when
+    the first EXECUTE mission_update is delivered to any drone.
 
-    These facts are written by AuctionBehavior::on_activate/on_execution_end
-    on every drone that runs an auction, so they're available even when the
-    action server never publishes feedback (e.g. single-round convergence).
+    This captures the full coordination pipeline — auction computation, KB
+    result broadcasting, mission manager reaction, and mission_update dispatch
+    — without the variable wait for an in-progress goto to finish before the
+    re-auction is launched.  Returns the mean across all auction invocations
+    in the run (initial planning + any re-auctions).
     """
-    durations = []
-    for r in records.values():
-        pending_start: Optional[float] = None
-        auction_events = [(t, obj) for t, pred, obj in sorted(r.kb_events) if pred == 'auctionStatus']
-        for t, event in auction_events:
-            if event == 'started':
-                pending_start = t
-            elif event == 'completed' and pending_start is not None:
-                durations.append(t - pending_start)
-                pending_start = None
-    return float(np.mean(durations)) if durations else None
+    # Collect all auctionStatus started timestamps across all drones.
+    all_started: List[float] = sorted(
+        t for r in records.values()
+        for t, pred, obj in r.kb_events
+        if pred == 'auctionStatus' and obj == 'started'
+    )
+    if not all_started:
+        return None
+
+    # Deduplicate near-simultaneous starts (same invocation, different drones)
+    # by collapsing events within 1 s of each other into one.
+    invocation_starts: List[float] = [all_started[0]]
+    for t in all_started[1:]:
+        if t - invocation_starts[-1] > 1.0:
+            invocation_starts.append(t)
+
+    # All EXECUTE mission_update timestamps across all drones, sorted.
+    all_executes: List[float] = sorted(
+        t for r in records.values()
+        for t, action in r.mission_update_actions
+        if action == _MISSION_UPDATE_EXECUTE
+    )
+
+    gaps: List[float] = []
+    for start_t in invocation_starts:
+        first_execute = next((t for t in all_executes if t > start_t), None)
+        if first_execute is not None:
+            gaps.append(first_execute - start_t)
+
+    return float(np.mean(gaps)) if gaps else None
 
 
 # as2_msgs/msg/MissionUpdate action codes
 _MISSION_UPDATE_EXECUTE = 0
-_MISSION_UPDATE_STOP = 5
+_MISSION_UPDATE_PAUSE  = 3
+_MISSION_UPDATE_STOP   = 5
 
 
-def time_to_reassignment(records: Dict[str, DroneRecord],
-                         failed_drone: str) -> Optional[float]:
+def _failure_time(failed: DroneRecord) -> Optional[float]:
     """
-    Gap from drone failure to the replanned EXECUTE mission reaching survivors (s).
-
-    Failure time uses the actual observable failure marker, mode-dependent:
+    Timestamp of the observable drone-failure marker, mode-dependent:
       - decentralized: 'droneStatus failed' KB fact published on the failed drone
         (injected directly by run_experiments.py's _inject_failure_kb)
       - centralized: MissionUpdate.STOP sent to the failed drone — mission_executor.py
@@ -323,10 +377,6 @@ def time_to_reassignment(records: Dict[str, DroneRecord],
     present (e.g. very old bags), since the platform node isn't actually killed
     in either injection method — that fallback is approximate at best.
     """
-    failed = records.get(failed_drone)
-    if not failed:
-        return None
-
     failure_candidates = [
         t for t, pred, obj in failed.kb_events
         if pred == 'droneStatus' and obj == 'failed'
@@ -335,10 +385,21 @@ def time_to_reassignment(records: Dict[str, DroneRecord],
         if action == _MISSION_UPDATE_STOP
     ]
     if failure_candidates:
-        failure_t = min(failure_candidates)
-    elif failed.poses:
-        failure_t = failed.poses[-1][0]
-    else:
+        return min(failure_candidates)
+    if failed.poses:
+        return failed.poses[-1][0]
+    return None
+
+
+def _time_to_reassignment_one(records: Dict[str, DroneRecord],
+                              failed_drone: str) -> Optional[float]:
+    """Gap from one drone's failure to the replanned EXECUTE mission reaching survivors (s)."""
+    failed = records.get(failed_drone)
+    if not failed:
+        return None
+
+    failure_t = _failure_time(failed)
+    if failure_t is None:
         return None
 
     # Prefer the replanned EXECUTE mission specifically — PAUSE is sent to
@@ -363,12 +424,60 @@ def time_to_reassignment(records: Dict[str, DroneRecord],
     return float(earliest - failure_t) if earliest is not None else None
 
 
+def time_to_reassignment(
+    records: Dict[str, DroneRecord],
+    failed_drone: Union[str, List[str]],
+) -> Optional[float]:
+    """Gap(s) from drone failure to the replanned EXECUTE mission reaching
+    survivors (s). Accepts either one drone namespace or a list (multiple
+    failures injected into the same run) — with a list, returns the mean gap
+    across every drone for which a gap could be measured.
+    """
+    names = [failed_drone] if isinstance(failed_drone, str) else list(failed_drone)
+    gaps = [g for g in (_time_to_reassignment_one(records, n) for n in names) if g is not None]
+    return float(np.mean(gaps)) if gaps else None
+
+
+def time_to_reinspect_centralized(records: Dict[str, DroneRecord]) -> Optional[float]:
+    """
+    Gap from the PAUSE broadcast to the subsequent EXECUTE broadcast for each
+    panel re-visit cycle in a centralized run (s).
+
+    mission_executor._do_reinspect() sends PAUSE to all active drones, sleeps
+    exactly 0.3 s, then sends EXECUTE — so this measures the PAUSE→EXECUTE
+    dispatch overhead per anomaly injection.  Drone-failure replans also emit
+    PAUSE→EXECUTE but Powell-BINPAT completes in < 50 ms; gaps below 100 ms
+    are therefore excluded as drone-failure artefacts.  Returns the mean over
+    all detected re-visit cycles, or None if none are found.
+    """
+    all_updates = sorted(
+        (t, action)
+        for r in records.values()
+        for t, action in r.mission_update_actions
+    )
+
+    gaps: List[float] = []
+    pending_pause: Optional[float] = None
+
+    for t, action in all_updates:
+        if action == _MISSION_UPDATE_PAUSE:
+            if pending_pause is None or t > pending_pause + 0.5:
+                pending_pause = t
+        elif action == _MISSION_UPDATE_EXECUTE and pending_pause is not None:
+            gap = t - pending_pause
+            if gap > 0.1:   # exclude drone-failure replans (< 50 ms) and the initial EXECUTE
+                gaps.append(gap)
+            pending_pause = None
+
+    return float(np.mean(gaps)) if gaps else None
+
+
 # ---------------------------------------------------------------------------
 # Report
 # ---------------------------------------------------------------------------
 
 def print_report(records: Dict[str, DroneRecord],
-                 failed_drone: Optional[str] = None) -> None:
+                 failed_drone: Optional[Union[str, List[str]]] = None) -> None:
     print('\n' + '=' * 50)
     print('  Mission Metrics Report')
     print('=' * 50)
@@ -395,15 +504,20 @@ def print_report(records: Dict[str, DroneRecord],
         else:
             print('    Replan times (s) : no replanning events detected')
 
+    failed_names = (
+        [] if failed_drone is None
+        else [failed_drone] if isinstance(failed_drone, str)
+        else list(failed_drone)
+    )
+
     ms = makespan(records)
-    cap = capacity_utilization(records)
+    total_visited, total_assigned = _capacity_counts(records, failed_names or None)
+    cap = float(total_visited / total_assigned) if total_assigned else None
     fair = jains_fairness(list(lengths.values()))
     conv = auction_convergence(records)
 
     print('\nSwarm-level metrics:')
     print(f'  Makespan             : {ms:.2f} s')
-    total_assigned = sum(len(r.planned_waypoints) for r in records.values())
-    total_visited  = sum(count_visited(r.poses, r.planned_waypoints) for r in records.values())
     print(f'  Capacity utilization : {cap:.1%}  ({total_visited}/{total_assigned} waypoints visited)'
           if cap is not None else '  Capacity utilization : N/A (no waypoints found in bag)')
     print(f'  Load balance (Jain)  : {fair:.3f}  (1.0 = perfectly equal)')
@@ -412,12 +526,24 @@ def print_report(records: Dict[str, DroneRecord],
     else:
         print('  Auction convergence  : N/A (no auctionStatus KB facts found)')
 
-    if failed_drone is not None:
-        ttr = time_to_reassignment(records, failed_drone)
-        if ttr is not None:
-            print(f'  Time-to-reassign     : {ttr:.3f} s  (after {failed_drone} failure)')
+    if failed_names:
+        per_drone = {n: _time_to_reassignment_one(records, n) for n in failed_names}
+        valid = [v for v in per_drone.values() if v is not None]
+        if len(failed_names) == 1:
+            n = failed_names[0]
+            if per_drone[n] is not None:
+                print(f'  Time-to-reassign     : {per_drone[n]:.3f} s  (after {n} failure)')
+            else:
+                print(f'  Time-to-reassign     : N/A (no reassignment detected after {n} failure)')
         else:
-            print(f'  Time-to-reassign     : N/A (no reassignment detected after {failed_drone} failure)')
+            detail = ', '.join(
+                f'{n}={v:.3f}s' if v is not None else f'{n}=N/A'
+                for n, v in per_drone.items()
+            )
+            if valid:
+                print(f'  Time-to-reassign     : {detail}  (mean {np.mean(valid):.3f} s over {len(valid)} failures)')
+            else:
+                print(f'  Time-to-reassign     : N/A (no reassignment detected after {", ".join(failed_names)} failures)')
 
     print()
 

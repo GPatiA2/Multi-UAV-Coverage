@@ -1,0 +1,14 @@
+# Re-run of the hybrid pilot cells after aligning its progress measure.
+runs:
+- name: pilot_S1
+  world_file: config/exp_config/FailRun/FailRun_count3.yaml
+  mission_file: missions/FailRun/FailRun_count3.yaml
+  modes: [centralized]
+  times: 1
+  failure_schedule: experiments/failure_schedule.yaml
+- name: pilot_S4
+  world_file: config/exp_config/multi_panel_drone_failure/multi_panel_drone_failure_count3.yaml
+  mission_file: missions/multi_panel_drone_failure/multi_panel_drone_failure_count3.yaml
+  modes: [centralized]
+  times: 1
+  failure_schedule: experiments/failure_schedule.yaml

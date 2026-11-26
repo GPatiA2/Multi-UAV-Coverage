@@ -1,0 +1,49 @@
+name: real_two_area_reassignment
+arena:
+  x_min: -1.0
+  x_max: 3.0
+  y_min: -2.0
+  y_max: 3.0
+drones:
+  count: 3
+  start:
+    strategy: custom
+    positions:
+      - {x: -0.8, y:  0.8}
+      - {x: -0.8, y:  0.0}
+      - {x: -0.8, y: -0.8}
+areas:
+  layout: custom
+  prefix: area
+  polygons:
+    - name: area_A
+      vertices:
+        - {x: 0.0, y: -1.8}
+        - {x: 1.3, y: -1.8}
+        - {x: 1.3, y:  2.8}
+        - {x: 0.0, y:  2.8}
+    - name: area_B
+      vertices:
+        - {x: 1.8, y: -1.8}
+        - {x: 3.0, y: -1.8}
+        - {x: 3.0, y:  2.8}
+        - {x: 1.8, y:  2.8}
+mission:
+  takeoff_height: 1.0
+world:
+  street_spacing: 0.4
+  wp_space: 0.4
+  height: 1.0
+  speed: 0.5
+  orientation: 90.0
+output:
+  world_dir: config/
+  mission_dir: missions/
+experiment:
+  mode: decentralized
+  times: 1
+  failure:
+    drone: drone1
+    delay: 25.0
+    min_delay: 20.0
+    max_delay: 35.0

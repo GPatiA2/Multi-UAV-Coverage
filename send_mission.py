@@ -60,13 +60,13 @@ import yaml
 import rclpy
 from rclpy.node import Node
 from as2_msgs.msg import MissionUpdate
+from std_msgs.msg import String
 
 from as2_interface.mission_manager import MissionInterpreter
-from utils.waypoint_markers import publish_panel_markers, WaypointMarkerTracker
+from utils.waypoint_markers import publish_panel_markers, publish_ground_marker, WaypointMarkerTracker
+from utils.waypoint_progress import WaypointProgressTracker, collect_waypoints, REACH_DIST
 
-GROUND_Z = 0.1
 POSE_TIMEOUT = 10.0
-WAYPOINT_REACH_DIST = 0.5
 
 
 def read_initial_positions(names: list, use_sim_time: bool, verbose: bool) -> dict:
@@ -98,30 +98,35 @@ def read_initial_positions(names: list, use_sim_time: bool, verbose: bool) -> di
     return positions
 
 
-def collect_waypoints(mission: dict) -> list:
-    """Collect all unique above-ground coverage waypoints from the planned mission.
 
-    For Area legs the first and last waypoints are drone transit positions
-    (takeoff origin and next-leg destination), not coverage points, so they
-    are excluded.
-    """
-    waypoints = []
-    seen = set()
-    for _uav, legs in mission.items():
-        for leg in legs:
-            if leg['name'] == 'LandPoint':
-                continue
-            points = leg['values']
-            if leg['name'] == 'Area' and len(points) > 2:
-                points = points[1:-1]
-            for point in points:
-                if float(point[2]) <= GROUND_Z:
-                    continue
-                key = (round(float(point[0]), 3), round(float(point[1]), 3), round(float(point[2]), 3))
-                if key not in seen:
-                    seen.add(key)
-                    waypoints.append([float(point[0]), float(point[1]), float(point[2])])
-    return waypoints
+def plan_waypoints(payload: dict, initial_positions: dict) -> list:
+    """Run the coverage planner and return the flat waypoint list."""
+    use_cartesian = bool(payload.get('use_cartesian_coordinates', False))
+    max_wp_distance = payload.get('max_wp_distance')
+    if max_wp_distance is not None:
+        max_wp_distance = float(max_wp_distance)
+    filter_collinear = bool(payload.get('filter_collinear', False))
+    _, mission = MissionInterpreter.planner(
+        0, payload, use_cartesian, initial_positions, max_wp_distance, filter_collinear
+    )
+    return collect_waypoints(mission)
+
+
+def extract_panel_params(payload: dict) -> tuple[float, float, float]:
+    """Return (panel_orientation, arena_size_x, arena_size_y) from a mission payload."""
+    panel_orientation = 90.0
+    for layer in payload.get('layers', []):
+        if layer.get('name') == 'Area' and 'orientation' in layer:
+            panel_orientation = float(layer['orientation'])
+            break
+    _xs = [v[0] for l in payload.get('layers', []) if l.get('name') == 'Area'
+           for v in l.get('values', [])]
+    _ys = [v[1] for l in payload.get('layers', []) if l.get('name') == 'Area'
+           for v in l.get('values', [])]
+    _margin = 4.0
+    arena_size_x = (max(_xs) - min(_xs) + _margin) if _xs else 30.0
+    arena_size_y = (max(_ys) - min(_ys) + _margin) if _ys else 30.0
+    return panel_orientation, arena_size_x, arena_size_y
 
 
 def build_auction_mission(uav_names: list, takeoff_height: float, waypoints: list) -> dict:
@@ -162,7 +167,10 @@ class MissionSender(Node):
     """Publishes EXECUTE missions built from the coverage planner + auction."""
 
     def __init__(self, plans: dict, waypoints: list, drone_names: list,
-                 mission_id: int = 0, use_sim_time: bool = False, no_panels: bool = False):
+                 mission_id: int = 0, use_sim_time: bool = False, no_panels: bool = False,
+                 panel_orientation: float = 90.0,
+                 arena_size_x: float = 30.0, arena_size_y: float = 30.0,
+                 stall_timeout: float = 0.0):
         super().__init__('mission_sender')
         self.set_parameters([
             rclpy.parameter.Parameter(
@@ -174,22 +182,42 @@ class MissionSender(Node):
         self._waypoints = waypoints
         self._drone_names = drone_names
         self._no_panels = no_panels
+        self._panel_orientation = panel_orientation
+        self._arena_size_x = arena_size_x
+        self._arena_size_y = arena_size_y
         self._wp_tracker = None
+        self._progress_tracker: WaypointProgressTracker | None = None
         self._done_event = threading.Event()
+        # >0: also finish when no new waypoint is visited for this many seconds
+        # (no-recovery runs, where a failed drone's waypoints are never covered)
+        self._stall_timeout = stall_timeout
+        self._last_new_visit: float | None = None
+        # Drones reported failed on any KB; with none left the mission can never
+        # finish, so run() gives up instead of waiting for the batch timeout.
+        self._failed: set = set()
         self._pubs = {
             drone: self.create_publisher(MissionUpdate, f'/{drone}/mission_update', 10)
             for drone in plans
         }
 
     def _on_pose(self, msg):
-        if self._wp_tracker is None:
+        if self._progress_tracker is None:
             return
-        pos = [msg.pose.position.x, msg.pose.position.y, msg.pose.position.z]
-        self._wp_tracker.mark_visited_near(pos, WAYPOINT_REACH_DIST)
-        if self._wp_tracker.all_visited():
+        p = msg.pose.position
+        if self._progress_tracker.mark_near(p.x, p.y):
+            self._last_new_visit = time.monotonic()
+        if self._wp_tracker is not None:
+            self._wp_tracker.mark_visited_near([p.x, p.y, p.z], REACH_DIST)
+        if self._progress_tracker.all_visited():
             self._done_event.set()
 
-    def run(self) -> None:
+    def _on_fact(self, msg) -> None:
+        for line in msg.data.split('\n'):
+            p = line.split()
+            if len(p) >= 3 and p[1] == 'droneStatus' and p[2] == 'failed':
+                self._failed.add(p[0])
+
+    def run(self) -> bool:
         from geometry_msgs.msg import PoseStamped
         from rclpy.qos import QoSProfile, QoSReliabilityPolicy, QoSHistoryPolicy
 
@@ -208,11 +236,14 @@ class MissionSender(Node):
             print(f'[{drone_id}] subscriber ready ({pub.get_subscription_count()} connected)')
 
         if not self._no_panels:
+            print('[send_mission] publishing ground plane marker...')
+            publish_ground_marker(self, self._arena_size_x, self._arena_size_y)
             print('[send_mission] publishing solar panel markers...')
-            publish_panel_markers(self, self._waypoints)
+            publish_panel_markers(self, self._waypoints, orientation=self._panel_orientation)
             print('[send_mission] panel markers published')
             print('[send_mission] publishing waypoint markers...')
             self._wp_tracker = WaypointMarkerTracker(self, self._waypoints)
+            self._progress_tracker = WaypointProgressTracker(self._waypoints)
             print('[send_mission] waypoint markers published')
 
             pose_qos = QoSProfile(
@@ -227,6 +258,7 @@ class MissionSender(Node):
                     self._on_pose,
                     pose_qos,
                 )
+                self.create_subscription(String, f'/{name}/kb/add_fact', self._on_fact, 10)
 
         print('[send_mission] sending mission plans to drones...')
         for drone_id, plan in self._plans.items():
@@ -244,7 +276,17 @@ class MissionSender(Node):
             print('[send_mission] monitoring poses for waypoint completion...')
             while not self._done_event.is_set():
                 rclpy.spin_once(self, timeout_sec=0.1)
+                if (self._stall_timeout > 0 and self._last_new_visit is not None
+                        and time.monotonic() - self._last_new_visit > self._stall_timeout):
+                    n_fin, n_tot = self._progress_tracker.progress()
+                    print(f'[send_mission] no new waypoint for {self._stall_timeout:.0f}s — '
+                          f'finishing with {n_fin}/{n_tot} visited')
+                    return True
+                if set(self._drone_names) <= self._failed:
+                    print('[send_mission] every drone has failed — mission cannot finish')
+                    return False
             print('[send_mission] all waypoints visited')
+        return True
 
 
 def main() -> int:
@@ -258,17 +300,15 @@ def main() -> int:
                         help='Verbose drone interface output')
     parser.add_argument('--no-panels', action='store_true',
                         help='Skip publishing solar panel markers to the AR overlay')
+    parser.add_argument('--stall-timeout', type=float, default=0.0,
+                        help='Finish when no new waypoint is visited for this many seconds '
+                             '(0 = wait for full coverage; used by no-recovery runs)')
     args = parser.parse_args()
 
     with open(args.mission, 'r', encoding='utf-8') as f:
         payload = yaml.safe_load(f)
 
-    use_cartesian = bool(payload.get('use_cartesian_coordinates', False))
     takeoff_height = float(payload.get('takeoff_height', 2.0))
-    max_wp_distance = payload.get('max_wp_distance')
-    if max_wp_distance is not None:
-        max_wp_distance = float(max_wp_distance)
-    filter_collinear = bool(payload.get('filter_collinear', True))
     uav_names = [str(u) for u in payload['uavList']]
 
     rclpy.init()
@@ -278,25 +318,26 @@ def main() -> int:
     print(f'[send_mission] positions: {initial_positions}')
 
     print('[send_mission] running coverage planner...')
-    _, mission = MissionInterpreter.planner(
-        0, payload, use_cartesian, initial_positions, max_wp_distance, filter_collinear
-    )
-
-    waypoints = collect_waypoints(mission)
+    waypoints = plan_waypoints(payload, initial_positions)
     print(f'[plan] {len(waypoints)} unique coverage waypoints for {len(uav_names)} drones')
+
+    panel_orientation, arena_size_x, arena_size_y = extract_panel_params(payload)
 
     plans = build_auction_mission(uav_names, takeoff_height, waypoints)
 
     node = MissionSender(plans, waypoints, drone_names=uav_names, mission_id=0,
-                         use_sim_time=args.use_sim_time, no_panels=args.no_panels)
+                         use_sim_time=args.use_sim_time, no_panels=args.no_panels,
+                         panel_orientation=panel_orientation,
+                         arena_size_x=arena_size_x, arena_size_y=arena_size_y,
+                         stall_timeout=args.stall_timeout)
     try:
-        node.run()
+        ok = node.run()
     finally:
         node.destroy_node()
         rclpy.shutdown()
 
     print('Missions sent')
-    return 0
+    return 0 if ok else 2
 
 
 if __name__ == '__main__':

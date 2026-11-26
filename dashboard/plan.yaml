@@ -1,0 +1,54 @@
+# IC-DCPP revision plan (IJMAV). Shown in the dashboard's "Plan" panel.
+# Update with:  python3 dashboard/plan.py set <id> <status> [--note "..."] [--thread "..."]
+# status: pending | in_progress | blocked | done
+plan_doc: https://claude.ai/artifact/UChVqVfmUABANQ7s8kdpoH
+steps:
+- id: 1
+  title: Seeded failure schedule
+  estimate: ~1 d
+  status: done
+  note: Generador + inyección por progreso en los 3 métodos; validación en vivo en el piloto
+  thread: Pasos de código del plan
+  updated: 2026-11-26 16:50
+- id: 2
+  title: 'Fix baselines: hybrid full repartition (Luna), canonical CBBA'
+  estimate: ~1.5 d
+  status: done
+  note: Híbrido Luna + CBBA canónico compilados
+  thread: Pasos de código del plan
+  updated: 2026-11-26 17:33
+- id: 3
+  title: 'New methods + instrumentation: OR-Tools oracle, no-recovery, path-lock ablation, SwarmLink counters'
+  estimate: 2-3 d
+  status: done
+  note: oracle, norecovery, nolock, comm_metrics desde rosbag; validar en piloto
+  thread: Pasos de código del plan
+  updated: 2026-11-26 17:11
+- id: 4
+  title: Pilot runs
+  estimate: ~0.5 d
+  status: done
+  note: Piloto 12/12 OK; esperando aprobación para la campaña
+  thread: Pasos de código del plan
+  updated: 2026-11-26 18:29
+- id: 5
+  title: 'Simulation campaign (~950 runs: 5 methods x 15 cells x n=10, S0, ablation)'
+  estimate: 3-5 machine-days
+  status: pending
+  note: ''
+  thread: ''
+  updated: null
+- id: 6
+  title: Paired statistical analysis
+  estimate: 1-2 d
+  status: pending
+  note: ''
+  thread: ''
+  updated: null
+- id: 7
+  title: Rewrite and submit
+  estimate: 3-5 d
+  status: pending
+  note: ''
+  thread: ''
+  updated: null

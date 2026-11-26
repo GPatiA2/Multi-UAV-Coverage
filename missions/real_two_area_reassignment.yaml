@@ -1,0 +1,84 @@
+status: request
+id: real_two_area_reassignment
+use_cartesian_coordinates: true
+takeoff_height: 1.5
+max_wp_distance: null
+uavList:
+  - drone0
+  - drone1
+  - drone2
+
+layers:
+  # --- Drone 0's territory: left column x=[-1.0, 0.5] ---
+  # drone0 starts at (0.0, -1.5) — flies left to enter its area.
+  - name: Area
+    uavList: [drone0]
+    height: 1.5
+    speed: 1.0
+    algorithm: back_and_force
+    streetSpacing: 1.0
+    wpSpace: 1.0
+    orientation: 0.0
+    filterCollinear: false
+    values:
+      - [-1.0, -2.0]
+      - [ 0.5, -2.0]
+      - [ 0.5,  3.0]
+      - [-1.0,  3.0]
+
+  # --- Drone 1's territory: center column x=[1.0, 2.0] --- FAILS mid-mission ---
+  # drone1 starts at (0.5, -1.5) — flies right to enter its area.
+  # 0.5 m gap on each side keeps boundary waypoints well clear of adjacent drones.
+  # Inject failure at ~20 s:
+  #   ros2 topic pub --once /drone1/kb/add_fact std_msgs/msg/String "data: 'drone1 droneStatus failed'"
+  - name: Area
+    uavList: [drone1]
+    height: 1.5
+    speed: 1.0
+    algorithm: back_and_force
+    streetSpacing: 1.0
+    wpSpace: 1.0
+    orientation: 0.0
+    filterCollinear: false
+    values:
+      - [1.0, -2.0]
+      - [2.0, -2.0]
+      - [2.0,  3.0]
+      - [1.0,  3.0]
+
+  # --- Drone 2's territory: right column x=[2.5, 3.0] ---
+  # drone2 starts at (1.0, -1.5) — flies far right to enter its area.
+  # 0.5 m gap from drone1's right edge (x=2.0) keeps boundaries clear.
+  - name: Area
+    uavList: [drone2]
+    height: 1.5
+    speed: 1.0
+    algorithm: back_and_force
+    streetSpacing: 1.0
+    wpSpace: 1.0
+    orientation: 0.0
+    filterCollinear: false
+    values:
+      - [2.5, -2.0]
+      - [3.0, -2.0]
+      - [3.0,  3.0]
+      - [2.5,  3.0]
+
+  # Land each drone back at its starting position (bottom-of-arena line)
+  - name: LandPoint
+    uavList: [drone0]
+    height: 0.0
+    speed: 1.0
+    values: [0.0, -1.5]
+
+  - name: LandPoint
+    uavList: [drone1]
+    height: 0.0
+    speed: 1.0
+    values: [0.5, -1.5]
+
+  - name: LandPoint
+    uavList: [drone2]
+    height: 0.0
+    speed: 1.0
+    values: [1.0, -1.5]

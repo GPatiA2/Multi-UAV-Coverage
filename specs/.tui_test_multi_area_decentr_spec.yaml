@@ -1,0 +1,67 @@
+name: test_multi_area_decentr
+arena:
+  x_min: -9.0
+  x_max: 9.0
+  y_min: -9.0
+  y_max: 9.0
+drones:
+  count: 3
+  start:
+    strategy: left_edge
+    x: -10.0
+areas:
+  layout: custom
+  prefix: area
+  polygons:
+  - name: area0
+    vertices:
+    - x: -7.42
+      y: 7.405
+    - x: 0.189
+      y: 2.466
+    - x: 7.654
+      y: 2.352
+    - x: 7.453
+      y: 7.434
+  - name: area1
+    vertices:
+    - x: -7.506
+      y: 4.964
+    - x: -0.069
+      y: -5.085
+    - x: -0.041
+      y: -7.669
+    - x: -7.477
+      y: -7.526
+  - name: area2
+    vertices:
+    - x: -2.366
+      y: -0.06
+    - x: 2.343
+      y: -4.884
+    - x: 2.457
+      y: -7.238
+    - x: 7.626
+      y: -7.497
+    - x: 7.683
+      y: -0.06
+mission:
+  takeoff_height: 5.0
+world:
+  street_spacing: 2.0
+  wp_space: 2.5
+  height: 5.0
+  speed: 2.0
+  orientation: 90.0
+output:
+  world_dir: config/
+  mission_dir: missions/
+experiment:
+  mode: decentralized
+sweep:
+- param: drones.count
+  values:
+  - 2
+  - 3
+  - 4
+  - 5

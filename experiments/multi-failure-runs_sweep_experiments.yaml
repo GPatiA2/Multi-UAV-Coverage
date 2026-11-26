@@ -1,0 +1,24 @@
+runs:
+- name: multi-failure-runs
+  world_dir: config/exp_config/multi-failure-runs
+  mission_dir: missions/multi-failure-runs
+  modes:
+  - centralized
+  - decentralized
+  times: 5
+  failure:
+  - drone: random
+    at_waypoint: random
+    delay: 20.0
+    at_progress: random
+    max_delay: 300.0
+  - drone: random
+    at_waypoint: random
+    delay: 20.0
+    at_progress: random
+    max_delay: 300.0
+  reinspect:
+    waypoint: random
+    delay: random
+    min_delay: 30.0
+    max_delay: 160.0

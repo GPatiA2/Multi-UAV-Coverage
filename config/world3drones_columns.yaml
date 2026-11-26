@@ -1,0 +1,37 @@
+/**:
+  platform:
+    ros__parameters:
+      gps_origin:
+        latitude: 40.4405287
+        longitude: -3.6898277
+        altitude: 100.0
+
+# 3 drones in a column at x=-10 (outside the 18x18 inspection area), each
+# centred on one of the three horizontal y-strips used by the PanelFailure
+# mission layout (orientation=90, 3 strips of 18x6 m):
+#   drone0 (-10,  6) → top strip    y ∈ [ 3,  9]
+#   drone1 (-10,  0) → middle strip y ∈ [-3,  3]
+#   drone2 (-10, -6) → bottom strip y ∈ [-9, -3]
+drone0:
+  platform:
+    ros__parameters:
+      vehicle_initial_pose:
+        x: -10.0
+        y:   6.0
+        z:   0.0
+
+drone1:
+  platform:
+    ros__parameters:
+      vehicle_initial_pose:
+        x: -10.0
+        y:   0.0
+        z:   0.0
+
+drone2:
+  platform:
+    ros__parameters:
+      vehicle_initial_pose:
+        x: -10.0
+        y:  -6.0
+        z:   0.0

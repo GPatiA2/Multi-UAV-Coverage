@@ -1,0 +1,28 @@
+name: test_big_real
+arena:
+  x_min: -1.0
+  x_max: 3.0
+  y_min: -2.0
+  y_max: 3.0
+drones:
+  count: 3
+  start:
+    strategy: left_edge
+    x: -10.0
+areas:
+  layout: strip_areas
+  prefix: area
+  count: 3
+  axis: y
+mission:
+  takeoff_height: 1.5
+world:
+  street_spacing: 1.0
+  wp_space: 1.0
+  height: 1.5
+  speed: 1.0
+output:
+  world_dir: config/
+  mission_dir: missions/
+experiment:
+  mode: decentralized

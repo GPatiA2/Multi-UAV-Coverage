@@ -1,0 +1,14 @@
+runs:
+- name: 3_area_drone_failure
+  mission_dir: missions/3_area_drone_failure
+  world_dir: config/exp_config/3_area_drone_failure
+  modes:
+  - centralized
+  - decentralized
+  times: 5
+  failure:
+    drone: random
+    at_waypoint: random
+    delay: random
+    min_delay: 20.0
+    max_delay: 240.0
