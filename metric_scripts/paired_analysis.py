@@ -18,9 +18,12 @@ Outputs (in --out, default results/paired_analysis/):
   pairs.csv            one row per (cell, metric, o, rep): d_r
   paired_stats.csv     one row per (cell, metric, o): n, mean, CI, p, p_holm
   rep_stats.csv        one row per (cell, rep metric): n, mean, CI, median
-  table3_paired.tex    Delta [95 % CI] with Holm significance, ref vs each o
-  table3_absolute.tex  mean +- sd per method (with n)
-  table_comm.tex       the same paired table for the communication metrics
+  table3_paired.tex    Delta [95 % CI] with Holm significance, ref vs each o, for the
+                       resilience metrics (eta, T_react, Delta T, T_reinsp)
+  table3_absolute.tex  the same metrics, mean +- sd per method (with n)
+  table_rho_sigma_paired.tex, table_comm.tex, table_safety.tex
+                       the same paired table for rho/sigma (legacy), communication,
+                       and separation / lock cost (path-lock ablation)
   delta_ci.pdf / .png  Delta with CI per N, one row per scenario
   data_quality.md      failed / odd runs, schedule mismatches, missing pairs,
                        baselines used
@@ -44,7 +47,7 @@ import math
 import statistics
 import sys
 from collections import defaultdict
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
@@ -153,10 +156,23 @@ class Ctx:
     baseline: Callable
     discount_oracle: bool = True
     sigma_hold: bool = True
+    # filled by analyse(): (scenario, n) -> method -> rep -> record, and H_r
+    cells: Dict[tuple, Dict[str, Dict[int, dict]]] = field(default_factory=dict)
+    horizons: Dict[tuple, float] = field(default_factory=dict)
 
     def common(self) -> 'Ctx':
         """Same context with the reference method's nominal for every run."""
-        return replace(self, baseline=lambda rec: self.baseline(rec, common=True))
+        return replace(self, baseline=lambda rec, **kw: self.baseline(rec, common=True))
+
+    def peer(self, rec: dict, method: str) -> Optional[dict]:
+        """The run of `method` in the same (scenario, N, rep), if its events match."""
+        other = self.cells.get((rec['scenario'], rec['n']), {}).get(method, {}).get(rec['rep'])
+        if other is None or schedule_key(other) != schedule_key(rec):
+            return None
+        return other
+
+    def horizon(self, rec: dict) -> Optional[float]:
+        return self.horizons.get((rec['scenario'], rec['n'], rec['rep']))
 
 
 # ---------------------------------------------------------------------------
@@ -254,6 +270,18 @@ def analyse(records: List[dict], ctx: Ctx, ref: str, others: Optional[List[str]]
                 continue
         slot[r['rep']] = r
 
+    # -- same-rep context: peers and the common post-failure horizon -------------
+    ctx.cells = cells
+    for cell, by_method in cells.items():
+        for method, reps in by_method.items():
+            if method == 'norecovery':
+                continue
+            for rep, r in reps.items():
+                w = pm.post_failure_window(r, ctx)
+                if w is not None:
+                    key = cell + (rep,)
+                    ctx.horizons[key] = max(ctx.horizons.get(key, w), w)
+
     # -- per-run metric values -----------------------------------------------------
     values: Dict[tuple, Dict[str, float]] = {}
     run_rows = []
@@ -296,6 +324,15 @@ def analyse(records: List[dict], ctx: Ctx, ref: str, others: Optional[List[str]]
                 if method == 'oracle' and r['failure'] and not r['bag'].get('oracle_solves'):
                     issues.append({'kind': 'oracle', 'run': r['run'],
                                    'detail': 'no `oracle solveTime` fact: solve time not discounted'})
+                if r['failure'] and r['bag'].get('t_fail') is None:
+                    issues.append({'kind': 'event', 'run': r['run'],
+                                   'detail': 'failure scheduled but no failure marker in the bag '
+                                             '(loss_R, eta undefined)'})
+                for e in r['bag'].get('reinspections', []):
+                    if e.get('delay') is None:
+                        issues.append({'kind': 'reinspect', 'run': r['run'],
+                                       'detail': f'{e.get("waypoint")}: anomaly at '
+                                                 f'{e.get("t_anomaly")} s, re-visit not found'})
                 nf = len(r['bag'].get('kb_failures') or [])
                 if method != 'centralized' and nf < len(r['failure']):
                     issues.append({'kind': 'event', 'run': r['run'],
@@ -593,7 +630,8 @@ def quality_report(records: List[dict], res: dict, baselines: Baselines, args) -
     titles = {'unusable': 'Failed or unusable runs', 'schedule': 'Schedule mismatches (pair dropped)',
               'duplicate': 'Duplicate (cell, method, rep)', 'outlier': 'Makespan outliers',
               'incomplete': 'Incomplete coverage', 'comm': 'Communication not recorded',
-              'oracle': 'Oracle solve time missing', 'event': 'Scheduled events not seen in bag'}
+              'oracle': 'Oracle solve time missing', 'event': 'Scheduled events not seen in bag',
+              'reinspect': 'Re-inspections not re-visited'}
     for kind, title in titles.items():
         lines += ['', f'## {title}', '']
         lines += [f'- `{i["run"]}`: {i["detail"]}' for i in by_kind.get(kind, [])] or ['None.']
@@ -624,9 +662,14 @@ def main() -> None:
     ap.add_argument('--ref', default='decentralized')
     ap.add_argument('--others', nargs='*', default=None, help='methods to compare (default all)')
     ap.add_argument('--metrics', nargs='*', default=None, help='run metrics (default all)')
-    ap.add_argument('--table-metrics', nargs='*', default=['rho', 'sigma'])
+    ap.add_argument('--table-metrics', nargs='*',
+                    default=['eta', 't_react', 'dT_oracle', 't_reinsp', 'dT_nominal'])
+    ap.add_argument('--legacy-metrics', nargs='*', default=['rho', 'sigma'])
     ap.add_argument('--comm-metrics', nargs='*', default=['msgs', 'kbytes', 'lock_wait'])
-    ap.add_argument('--figure-metrics', nargs='*', default=['rho', 'sigma', 'makespan'])
+    ap.add_argument('--safety-metrics', nargs='*', default=['d_min', 't_below_safety',
+                                                              'lock_wait'])
+    ap.add_argument('--figure-metrics', nargs='*', default=['eta', 'loss_R', 'dT_oracle',
+                                                              't_reinsp'])
     ap.add_argument('--metrics-module', nargs='*', type=Path, default=[],
                     help='extra .py files registering metrics (see paired_metrics.py)')
     ap.add_argument('--holm-family', choices=['metric', 'scenario'], default='metric',
@@ -667,16 +710,22 @@ def main() -> None:
            r'Wilcoxon signed-rank, Holm-corrected across cells: $^{*}p<0.05$, $^{**}p<0.01$, '
            rf'$^{{***}}p<0.001$; bold: significant in favour of {rl}, $\dagger$: in favour of the '
            'other method.')
-    (out / 'table3_paired.tex').write_text(latex_paired(
-        res['stat_rows'], [m for m in args.table_metrics if m in metrics], args.ref,
-        cap, 'tab:resilience_paired'))
+    def sel(names):
+        return [m for m in names if m in metrics]
+    tables = [('table3_paired.tex', args.table_metrics, cap, 'tab:resilience_paired'),
+              ('table_rho_sigma_paired.tex', args.legacy_metrics, cap, 'tab:rho_sigma_paired'),
+              ('table_comm.tex', args.comm_metrics,
+               cap.replace('Paired differences', 'Communication cost: paired differences'),
+               'tab:comm_paired'),
+              ('table_safety.tex', args.safety_metrics,
+               cap.replace('Paired differences', 'Separation and lock cost: paired differences'),
+               'tab:safety_paired')]
+    for fname, names, caption, label in tables:
+        (out / fname).write_text(latex_paired(res['stat_rows'], sel(names), args.ref,
+                                              caption, label))
     (out / 'table3_absolute.tex').write_text(latex_absolute(
-        res['run_rows'], [m for m in args.table_metrics if m in metrics],
+        res['run_rows'], sel(args.table_metrics),
         r'Resilience metrics, mean $\pm$ sd (number of runs).', 'tab:resilience_all'))
-    (out / 'table_comm.tex').write_text(latex_paired(
-        res['stat_rows'], [m for m in args.comm_metrics if m in metrics], args.ref,
-        cap.replace('Paired differences', 'Communication cost: paired differences'),
-        'tab:comm_paired'))
     plot_delta(res['stat_rows'], [m for m in args.figure_metrics if m in metrics], args.ref,
                out / 'delta_ci')
     (out / 'data_quality.md').write_text(quality_report(records, res, baselines, args))

@@ -37,7 +37,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 PROJECT_DIR = SCRIPT_DIR.parent
 sys.path.insert(0, str(SCRIPT_DIR))
 
-CACHE_VERSION = 1
+CACHE_VERSION = 2
 CACHE_ROOT = PROJECT_DIR / 'results' / '_paired_cache'
 
 # mission stem prefix -> scenario label used in the paper
@@ -106,7 +106,73 @@ def _dedupe(events: List[tuple], window_s: float = 1.0) -> List[tuple]:
     return out
 
 
-def bag_extract(run_dir: Path, drones: List[str]) -> dict:
+# as2_msgs/MissionUpdate actions
+_EXECUTE, _PAUSE, _STOP = 0, 3, 5
+# CS_D7.5/analyze_collisions.py: path-lock safety distance and physical radius
+SAFETY_DISTANCE = 1.5
+COLLISION_RADIUS = 0.5
+AIRBORNE_Z = 1.0
+SEP_DT = 0.1
+
+
+def separation(records, t0: float) -> dict:
+    """Minimum 3D distance between airborne drones on a common SEP_DT grid, and
+    time spent below SAFETY_DISTANCE / COLLISION_RADIUS (one pair at a time is
+    enough: the fleet-wide minimum is what is thresholded)."""
+    import numpy as np
+    tracks = []
+    for r in records.values():
+        if len(r.poses) < 2:
+            continue
+        a = np.asarray(r.poses)
+        tracks.append(a)
+    if len(tracks) < 2:
+        return {'d_min': None, 't_below_safety': 0.0, 't_below_collision': 0.0}
+    lo = max(min(a[0, 0] for a in tracks), t0)
+    hi = max(a[-1, 0] for a in tracks)
+    grid = np.arange(lo, hi, SEP_DT)
+    pos = []
+    for a in tracks:
+        p = np.stack([np.interp(grid, a[:, 0], a[:, k]) for k in (1, 2, 3)], axis=1)
+        alive = (grid >= a[0, 0]) & (grid <= a[-1, 0]) & (p[:, 2] > AIRBORNE_Z)
+        p[~alive] = np.nan
+        pos.append(p)
+    dmin = np.full(len(grid), np.inf)
+    for i in range(len(pos)):
+        for j in range(i + 1, len(pos)):
+            d = np.linalg.norm(pos[i] - pos[j], axis=1)
+            dmin = np.fmin(dmin, np.where(np.isnan(d), np.inf, d))
+    finite = np.isfinite(dmin)
+    if not finite.any():
+        return {'d_min': None, 't_below_safety': 0.0, 't_below_collision': 0.0}
+    return {'d_min': float(dmin[finite].min()),
+            't_d_min': float(grid[finite][dmin[finite].argmin()] - t0),
+            't_below_safety': float((dmin < SAFETY_DISTANCE).sum() * SEP_DT),
+            't_below_collision': float((dmin < COLLISION_RADIUS).sum() * SEP_DT)}
+
+
+def reinspections(records, t0: float, reinspect: List[dict], anomaly_times: List[float]) -> list:
+    """Per scheduled re-inspection (in progress order): anomaly time, first time
+    any drone flies over the panel afterwards, and the delay between them."""
+    from evaluate_metrics import VISIT_THRESHOLD
+    sched = sorted(reinspect, key=lambda e: e.get('at_progress', 0))
+    out = []
+    for k, ev in enumerate(sched):
+        xyz = ev.get('xyz')
+        t_an = anomaly_times[k] if k < len(anomaly_times) else None
+        t_rev = None
+        if xyz is not None and t_an is not None:
+            for r in records.values():
+                for t, x, y, _z in r.poses:
+                    if t - t0 > t_an and (x - xyz[0]) ** 2 + (y - xyz[1]) ** 2 <= VISIT_THRESHOLD ** 2:
+                        t_rev = t - t0 if t_rev is None else min(t_rev, t - t0)
+                        break
+        out.append({'waypoint': ev.get('waypoint'), 't_anomaly': t_an, 't_revisit': t_rev,
+                    'delay': (t_rev - t_an) if (t_rev is not None and t_an is not None) else None})
+    return out
+
+
+def bag_extract(run_dir: Path, drones: List[str], reinspect: Optional[List[dict]] = None) -> dict:
     from evaluate_metrics import read_bag
     from plot_utilization import utilization_over_time
 
@@ -134,10 +200,34 @@ def bag_extract(run_dir: Path, drones: List[str]) -> dict:
                     pass
     last_pose = {ns: round(r.poses[-1][0] - t0, 2) for ns, r in records.items()
                  if r.poses and t0 is not None}
+    # mission_executor.py (hybrid): STOP to a drone = its failure; PAUSE to the
+    # whole fleet without a STOP = a panel re-inspection
+    stops, pauses = [], []
+    for ns, r in records.items():
+        for t, action in r.mission_update_actions:
+            if t0 is None:
+                break
+            if action == _STOP:
+                stops.append((round(t - t0, 2), ns))
+            elif action == _PAUSE:
+                pauses.append((round(t - t0, 2), 'pause'))
+    stops = _dedupe(stops)
+    pause_t = [t for t, _ in _dedupe(pauses)
+               if not any(abs(t - ts) <= 1.0 for ts, _ in stops)]
+    kb_fail = [t for t, _ in _dedupe(failures)]
+    kb_anom = [t for t, _ in _dedupe(anomalies)]
+    fail_times = sorted(kb_fail + [t for t, _ in stops])
+    anomaly_times = kb_anom or pause_t
     return {
+        't_fail': fail_times[0] if fail_times else None,
+        'fail_times': fail_times,
+        'stops': [list(x) for x in stops],
+        'reinspections': reinspections(records, t0, reinspect or [], anomaly_times)
+        if t0 is not None else [],
+        'separation': separation(records, t0) if t0 is not None else {},
         'steps': steps, 'n_wps': n_wps, 't0': t0,
-        'kb_failures': [t for t, _ in _dedupe(failures)],
-        'kb_anomalies': [t for t, _ in _dedupe(anomalies)],
+        'kb_failures': kb_fail,
+        'kb_anomalies': kb_anom,
         'oracle_solves': [list(s) for s in _dedupe(solves, window_s=0.5)],
         'last_pose_s': last_pose,
         'n_poses': {ns: len(r.poses) for ns, r in records.items()},
@@ -195,7 +285,7 @@ def build_record(run_dir: Path, state: Optional[dict], with_bag: bool = True) ->
     }
     if with_bag and metrics and rec['files']['bag']:
         try:
-            rec['bag'] = bag_extract(run_dir, _run_drones(run_dir, mission))
+            rec['bag'] = bag_extract(run_dir, _run_drones(run_dir, mission), rec['reinspect'])
         except Exception as e:  # a broken bag is a data-quality finding, not a crash
             rec['bag_error'] = f'{type(e).__name__}: {e}'
     return rec

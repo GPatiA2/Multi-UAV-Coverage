@@ -26,6 +26,8 @@ Context (ctx) fields:
                         paired_analysis.Baselines
   ctx.discount_oracle -> bool: subtract logged oracle solve time
   ctx.sigma_hold     -> bool: hold final utilization after the run ends (auc_at)
+  ctx.peer(rec, m)   -> the run of method m in rec's (scenario, N, rep), or None
+  ctx.horizon(rec)   -> common post-failure horizon H_r of rec's rep, or None
 """
 
 __authors__ = 'Guillermo GP-Lenza'
@@ -129,6 +131,8 @@ def adjusted_makespan(rec: dict, ctx) -> Optional[float]:
 # the hybrid talks to its central planner over plain ROS topics, not the CA
 # gateway that comm_metrics.py counts, so its zeros are "not measured"
 _NO_GATEWAY = ['centralized']
+# scenarios with drone failures (oracle and no-recovery exist only there)
+_DRONE_FAILURE = ['S1', 'S2', 'S4']
 
 
 # ---------------------------------------------------------------------------
@@ -224,7 +228,6 @@ def _recovered(by_method, ctx, metric: str, method: str) -> Optional[float]:
     return (vals[method] - vals['norecovery']) / gap
 
 
-_DRONE_FAILURE = ['S1', 'S2', 'S4']
 
 for _m in ('rho', 'sigma', 'makespan'):
     for _meth, _short in (('decentralized', 'auc'), ('cbba', 'cbba'), ('centralized', 'hyb')):
@@ -234,3 +237,101 @@ for _m in ('rho', 'sigma', 'makespan'):
                       f'{_meth}: (x_m - x_NR)/(x_OR - x_NR), same rep.')
         rep_metric(f'recov_{_m}_{_short}', label=rf'$F_{{{RUN_METRICS[_m].label.strip("$")}}}$',
                    scenarios=_DRONE_FAILURE, needs=[_meth, 'oracle', 'norecovery'])(_f)
+
+
+# ---------------------------------------------------------------------------
+# Resilience metrics (metrics/resilience_metrics.md, approved 2026-11-27)
+#
+# These read other runs of the same rep through ctx.peer(rec, method) and the
+# common post-failure horizon ctx.horizon(rec):
+#   H_r = max over methods != norecovery of (T_r^m - t_{f,r}^m)
+# ---------------------------------------------------------------------------
+
+def t_fail(rec: dict) -> Optional[float]:
+    """First drone failure (KB `droneStatus failed`, or the hybrid's STOP), s from t0."""
+    return (rec.get('bag') or {}).get('t_fail')
+
+
+def post_failure_window(rec: dict, ctx) -> Optional[float]:
+    t = adjusted_makespan(rec, ctx)
+    tf = t_fail(rec)
+    return None if t is None or tf is None else t - tf
+
+
+@run_metric('loss_R', label=r'$\mathcal{R}$', unit='s', higher_is_better=False, fmt='{:.1f}',
+            scenarios=_DRONE_FAILURE)
+def loss_R(rec, ctx):
+    """M1 post-failure resilience loss (Bruneau triangle on the coverage curve):
+    R = int_0^H (1 - Q(t_f + tau)) dtau, H = common horizon of the rep, curve held
+    at its final value after the run ends (censors what is never inspected)."""
+    steps, tf, h = adjusted_steps(rec, ctx), t_fail(rec), ctx.horizon(rec)
+    if not steps or tf is None or h is None:
+        return None
+    covered = auc_at(steps, tf + h) - auc_at(steps, tf)
+    return h - covered
+
+
+@run_metric('eta', label=r'$\eta$', scenarios=_DRONE_FAILURE,
+            exclude_methods=['oracle', 'norecovery'])
+def eta(rec, ctx):
+    """M2 recovery efficacy, eta = (R_NR - R_m) / (R_NR - R_OR), same rep:
+    0 = as no recovery, 1 = as the oracle (> 1 possible: the oracle pays its solve)."""
+    nr, orc = ctx.peer(rec, 'norecovery'), ctx.peer(rec, 'oracle')
+    if nr is None or orc is None:
+        return None
+    r_m, r_nr, r_or = loss_R(rec, ctx), loss_R(nr, ctx), loss_R(orc, ctx)
+    if None in (r_m, r_nr, r_or) or abs(r_nr - r_or) < 1e-9:
+        return None
+    return (r_nr - r_m) / (r_nr - r_or)
+
+
+@run_metric('t_react', label=r'$T_{\mathrm{react}}$', unit='s', higher_is_better=False,
+            fmt='{:.2f}', scenarios=_DRONE_FAILURE, exclude_methods=['norecovery'])
+def t_react(rec, ctx):
+    """M3a reaction latency: failure to the replanned EXECUTE reaching the
+    survivors (metrics.yaml `reassignment`, mean over failures)."""
+    return rec['metrics'].get('reassignment')
+
+
+@run_metric('t_reinsp', label=r'$T_{\mathrm{reinsp}}$', unit='s', higher_is_better=False,
+            fmt='{:.1f}', scenarios=['S3', 'S4'])
+def t_reinsp(rec, ctx):
+    """M3b re-inspection delay: panel anomaly to the first fly-over of that
+    panel, mean over the run's anomalies that were re-visited."""
+    ds = [e['delay'] for e in (rec.get('bag') or {}).get('reinspections', [])
+          if e.get('delay') is not None]
+    return sum(ds) / len(ds) if ds else None
+
+
+@run_metric('dT_oracle', label=r'$\Delta T_{\mathrm{OR}}$', higher_is_better=False,
+            scenarios=_DRONE_FAILURE, exclude_methods=['oracle', 'norecovery'])
+def dT_oracle(rec, ctx):
+    """M4 makespan overhead over the same-rep oracle, T_m / T_OR - 1 (the
+    oracle's solve time discounted).  Replaces rho."""
+    orc = ctx.peer(rec, 'oracle')
+    t, t_or = adjusted_makespan(rec, ctx), adjusted_makespan(orc, ctx) if orc else None
+    return None if t is None or not t_or else t / t_or - 1
+
+
+@run_metric('dT_nominal', label=r'$\Delta T_{\mathrm{nom}}$', higher_is_better=False,
+            scenarios=['S3'])
+def dT_nominal(rec, ctx):
+    """M4 for S3 (no oracle): T_m / T_nom - 1 against ONE nominal per N (the
+    reference method's), not each method's own."""
+    b = ctx.baseline(rec, common=True)
+    t = adjusted_makespan(rec, ctx)
+    return None if not b or t is None else t / b['makespan'] - 1
+
+
+@run_metric('d_min', label=r'$d_{\min}$', unit='m', fmt='{:.2f}')
+def d_min(rec, ctx):
+    """M5b minimum 3D distance between airborne drones over the run."""
+    return ((rec.get('bag') or {}).get('separation') or {}).get('d_min')
+
+
+@run_metric('t_below_safety', label=r'$T_{<d_s}$', unit='s', higher_is_better=False,
+            fmt='{:.1f}')
+def t_below_safety(rec, ctx):
+    """M5b time with some pair of airborne drones closer than the 1.5 m
+    path-lock safety distance."""
+    return ((rec.get('bag') or {}).get('separation') or {}).get('t_below_safety')
