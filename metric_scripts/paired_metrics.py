@@ -33,8 +33,10 @@ Context (ctx) fields:
 __authors__ = 'Guillermo GP-Lenza'
 __license__ = 'BSD-3-Clause'
 
+import csv
 import math
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 RUN_METRICS: Dict[str, 'Metric'] = {}
@@ -291,6 +293,43 @@ def t_react(rec, ctx):
     """M3a reaction latency: failure to the replanned EXECUTE reaching the
     survivors (metrics.yaml `reassignment`, mean over failures)."""
     return rec['metrics'].get('reassignment')
+
+
+# Written by metric_scripts/react_breakdown.py (reads the bags again, so it is
+# a separate step); one row per failure, averaged per run below.
+REACT_BREAKDOWN = Path(__file__).resolve().parent.parent / 'results' / 'paired_analysis' / 'react_breakdown.csv'
+_react_rows: Optional[Dict[str, Dict[str, List[float]]]] = None
+
+
+def _react(rec, col: str) -> Optional[float]:
+    global _react_rows
+    if _react_rows is None:
+        _react_rows = {}
+        if REACT_BREAKDOWN.exists():
+            with REACT_BREAKDOWN.open() as f:
+                for row in csv.DictReader(f):
+                    for k, v in row.items():
+                        if v and k.startswith('t_'):
+                            _react_rows.setdefault(row['run'], {}).setdefault(k, []).append(float(v))
+    vs = _react_rows.get(rec['run'], {}).get(col)
+    return sum(vs) / len(vs) if vs else None
+
+
+@run_metric('t_alloc', label=r'$T_{\mathrm{alloc}}$', unit='s', higher_is_better=False,
+            fmt='{:.2f}', scenarios=_DRONE_FAILURE, exclude_methods=['norecovery'])
+def t_alloc(rec, ctx):
+    """M3a' allocation latency without orchestration (react_breakdown.py):
+    auction/CBBA KB auctionStatus started -> last completed; hybrid in-process
+    solve; oracle its solveTime (the OR-Tools time limit)."""
+    return _react(rec, 't_alloc')
+
+
+@run_metric('t_overhead', label=r'$T_{\mathrm{orch}}$', unit='s', higher_is_better=False,
+            fmt='{:.2f}', scenarios=_DRONE_FAILURE, exclude_methods=['norecovery'])
+def t_overhead(rec, ctx):
+    """T_react - T_alloc measured per failure from the injection: fixed holds,
+    detection, mission/behavior start-up and KB handlers."""
+    return _react(rec, 't_overhead')
 
 
 @run_metric('t_reinsp', label=r'$T_{\mathrm{reinsp}}$', unit='s', higher_is_better=False,

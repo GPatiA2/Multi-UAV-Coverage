@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Split T_react into detection, fixed protocol hold and decision, per failure.
+
+T_react (metrics.yaml `reassignment`) runs from the failure marker to the first
+replanned EXECUTE reaching a survivor, but each method's recovery code sleeps a
+fixed time before it starts deciding:
+
+  decentralized / cbba  kb_handlers_reauction_colaware._do_failure_recovery:
+                        PAUSE, sleep(3.0), then the re-auction
+  oracle                _do_oracle_recovery: sleep(0.5) discovery, PAUSE burst,
+                        sleep(0.5) settle, then the OR-Tools solve
+  centralized (hybrid)  mission_executor._do_replan: STOP+PAUSE, sleep(0.3),
+                        then the solve
+
+All clocks start at the injection marker (KB `droneStatus failed` fact for the
+auction family, the executor's STOP for the hybrid; both are written by the
+injector itself, so neither includes a detection delay the other lacks):
+
+  t_detect  = first PAUSE after injection - injection
+  t_hold    = the method's coded sleeps after that PAUSE (constant)
+  t_decide  = EXECUTE - first PAUSE - t_hold
+  t_net     = t_react - t_hold  (= t_detect + t_decide)
+  t_alloc   = the allocation alone (see allocation_time)
+  t_overhead = t_react - t_alloc
+
+paired_metrics.py exposes t_alloc / t_overhead to paired_analysis.py from the
+CSV this writes, so run this first.
+
+Usage (inside the container, needs rclpy):
+  python3 metric_scripts/react_breakdown.py results/campaign_S1_FailRun ... --out results/paired_analysis
+"""
+import argparse
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from evaluate_metrics import read_bag  # noqa: E402
+from paired_runs import _cache_path, _run_drones, iter_run_dirs  # noqa: E402
+
+_EXECUTE, _PAUSE, _STOP = 0, 3, 5
+# Coded sleeps between the first PAUSE and the start of the decision (s)
+HOLD = {'decentralized': 3.0, 'cbba': 3.0, 'nolock': 3.0, 'oracle': 0.5, 'centralized': 0.3}
+
+
+def failure_marker(records, name: str, order: int = 0):
+    """Injection time of `name`'s failure.  The hybrid's STOP is addressed to
+    the failed drone; the KB `droneStatus failed` fact reaches every drone's KB
+    without its subject, so with several failures pick the fact instant that
+    the failed drone's own handler answers with a PAUSE to itself (<= 2 s)."""
+    stops = [t for t, a in records[name].mission_update_actions if a == _STOP]
+    if stops:
+        return min(stops)
+    facts = []
+    for t in sorted(t for r in records.values() for t, pred, obj in r.kb_events
+                    if pred == 'droneStatus' and obj.split()[:1] == ['failed']):
+        if not facts or t - facts[-1] > 1.0:  # one fact, seen by every KB
+            facts.append(t)
+    own = [t for t, a in records[name].mission_update_actions if a == _PAUSE]
+    for t in facts:
+        if any(t - 0.01 <= tp <= t + 2.0 for tp in own):
+            return t
+    # oracle: no self-PAUSE; failures fire in progress order
+    return facts[order] if order < len(facts) else None
+
+
+def _kb(records, pred: str, word: str, lo: float, hi: float) -> list:
+    return sorted(t for r in records.values() for t, p, o in r.kb_events
+                  if p == pred and o.split()[:1] == [word] and lo <= t <= hi)
+
+
+def allocation_time(records, method: str, t_inj: float, execute: float, pause):
+    """Pure allocation latency, without orchestration:
+    auction family: KB auctionStatus started -> last completed (every bidder);
+    oracle: the solver's own `solveTime` fact;
+    hybrid: EXECUTE - STOP - the 0.3 s hold (in-process solve, no messaging)."""
+    if method == 'centralized':
+        return None if pause is None else execute - pause - HOLD[method]
+    if method == 'oracle':
+        solves = [(t, o) for r in records.values() for t, p, o in r.kb_events
+                  if p == 'solveTime' and t_inj <= t <= execute + 0.5]
+        for _, o in sorted(solves):
+            try:
+                return float(o.split()[0].strip('"'))
+            except (ValueError, IndexError):
+                pass
+        return None
+    started = _kb(records, 'auctionStatus', 'started', t_inj, execute)
+    if not started:
+        return None
+    done = _kb(records, 'auctionStatus', 'completed', started[0], min(execute, started[0] + 5.0))
+    return done[-1] - started[0] if done else None
+
+
+def breakdown(run_dir: Path, rec: dict) -> list:
+    method = rec['method']
+    if method not in HOLD or not rec.get('failure'):
+        return []
+    records = read_bag(run_dir / 'bag', _run_drones(run_dir, rec['mission']))
+    out = []
+    failures = sorted(rec['failure'], key=lambda f: f.get('at_progress', 0))
+    for k, f in enumerate(failures):
+        name = f['drone']
+        if name not in records:
+            continue
+        t_inj = failure_marker(records, name, k)
+        if t_inj is None:
+            continue
+        acts = sorted((t, a, ns) for ns, r in records.items()
+                      for t, a in r.mission_update_actions if t >= t_inj - 1e-3)
+        # The auction handler pauses the failed drone itself; in S4 a panel
+        # re-inspection can pause and re-task survivors in the same seconds, so
+        # prefer that PAUSE and skip any EXECUTE sent before the hold ends.
+        pause = next((t for t, a, ns in acts if a == _PAUSE and ns == name),
+                     next((t for t, a, _ in acts if a == _PAUSE), None))
+        earliest = (pause if pause is not None else t_inj) + HOLD[method] - 0.05
+        execute = next((t for t, a, ns in acts
+                        if a == _EXECUTE and ns != name and t >= earliest), None)
+        if execute is None:
+            continue
+        row = {'run': rec['run'], 'scenario': rec['scenario'], 'n': rec['n'],
+               'method': method, 'rep': rec['rep'], 'failed': name,
+               't_react': execute - t_inj, 't_hold': HOLD[method]}
+        if pause is not None and pause <= execute:
+            row['t_detect'] = pause - t_inj
+            row['t_decide'] = execute - pause - HOLD[method]
+        row['t_net'] = row['t_react'] - HOLD[method]
+        row['t_alloc'] = allocation_time(records, method, t_inj, execute, pause)
+        if row['t_alloc'] is not None:
+            row['t_overhead'] = row['t_react'] - row['t_alloc']
+        out.append(row)
+    return out
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument('campaigns', nargs='+', type=Path)
+    ap.add_argument('--out', type=Path, default=Path('results/paired_analysis'))
+    args = ap.parse_args()
+    rows = []
+    for camp in args.campaigns:
+        for run_dir in iter_run_dirs(camp):
+            cache = _cache_path(run_dir)
+            if not cache.exists():
+                continue
+            rec = json.loads(cache.read_text())
+            if rec.get('state') != 'done':
+                continue
+            try:
+                rows += breakdown(run_dir, rec)
+            except Exception as e:  # noqa: BLE001
+                print(f'{run_dir.name}: {e}', file=sys.stderr)
+    import pandas as pd
+    df = pd.DataFrame(rows)
+    args.out.mkdir(parents=True, exist_ok=True)
+    df.to_csv(args.out / 'react_breakdown.csv', index=False)
+    cols = [c for c in ('t_react', 't_detect', 't_hold', 't_decide', 't_net', 't_alloc', 't_overhead') if c in df]
+    print(df.groupby(['scenario', 'n', 'method'])[cols].mean().round(2).to_string())
+    print(df.groupby('method')[cols].describe().T.round(2).to_string())
+
+
+if __name__ == '__main__':
+    main()
