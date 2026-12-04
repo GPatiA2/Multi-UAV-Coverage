@@ -20,12 +20,14 @@ Stdlib + PyYAML, runs on the host (reads the same files the local server reads).
 
 Document layout:
     dash/plan                 plan.yaml
-    dash/index                sync time + one summary per campaign (no runs)
+    dash/index                sync time + one summary per campaign (no runs); configs in
+                              experiments/paired/ never launched appear as status 'queued'
     campaigns/<id>/runs/cNNN  CHUNK runs each (compact rows)
 """
 
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import time
@@ -39,6 +41,7 @@ OUT = Path.home() / '.cache' / 'ic-dcpp-artifact-sync'
 CHUNK = 100
 STALE_AFTER = 30 * 60
 CONTAINER = 'emlanding'
+PLANNED = HERE.parent / 'experiments' / 'paired'  # campaign configs; unlaunched ones show as queued
 RUN_KEYS = ('name', 'scenario', 'method', 'n_drones', 'rep', 'reps', 'state', 'phase',
             'attempt', 'started', 'ended', 'duration', 'metrics')
 
@@ -69,6 +72,33 @@ def _compact(r):
     return row
 
 
+def _planned_campaigns(launched):
+    """Campaign configs in experiments/paired/ never launched yet, expanded to queued runs."""
+    try:
+        sys.path.insert(0, str(HERE.parent))
+        import run_experiments as rx  # stdlib + yaml at import time; no ROS
+    except Exception as e:
+        print(f'[artifact_sync] planned campaigns skipped: {e}', file=sys.stderr)
+        return []
+    out = []
+    cwd = os.getcwd()
+    os.chdir(HERE.parent)  # mission_dir / world_dir in the configs are relative to the repo
+    try:
+        for f in sorted(PLANNED.glob('*.yaml')):
+            if f.stem in launched:
+                continue
+            try:
+                runs = [dict(r, state='queued') for r in rx._status_entries(rx.load_configs(f))]
+            except Exception as e:
+                print(f'[artifact_sync] {f.name}: {e}', file=sys.stderr)
+                continue
+            if runs:
+                out.append((f, runs))
+    finally:
+        os.chdir(cwd)
+    return out
+
+
 def build_docs():
     docs = {('dash', 'plan'): yaml.safe_load((HERE / 'plan.yaml').read_text())}
     index = []
@@ -89,6 +119,17 @@ def build_docs():
         index.append(meta)
         for k in range(meta['chunks']):
             docs[(f'campaigns/{c["id"]}/runs', f'c{k:03d}')] = {
+                'i0': k * CHUNK, 'runs': [_compact(r) for r in runs[k * CHUNK:(k + 1) * CHUNK]]}
+    launched = {Path(m['config'] or '').stem for m in index}
+    for f, runs in _planned_campaigns(launched):
+        cid = f'queued_{f.stem}'
+        meta = {'id': cid, 'config': str(f.relative_to(HERE.parent)), 'launch_mode': 'full',
+                'host': None, 'status': 'queued', 'started': None, 'ended': None, 'updated': None,
+                'dir': None, 'n_runs': len(runs), 'n_done': 0, 'n_failed': 0,
+                'chunks': (len(runs) + CHUNK - 1) // CHUNK, 'alive': None}
+        index.append(meta)
+        for k in range(meta['chunks']):
+            docs[(f'campaigns/{cid}/runs', f'c{k:03d}')] = {
                 'i0': k * CHUNK, 'runs': [_compact(r) for r in runs[k * CHUNK:(k + 1) * CHUNK]]}
     # 'synced' changes every call, so the index is always sent: it is the heartbeat
     docs[('dash', 'index')] = {'synced': time.time(), 'stale_after': STALE_AFTER, 'campaigns': index}

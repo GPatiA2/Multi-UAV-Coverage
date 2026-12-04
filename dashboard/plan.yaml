@@ -34,17 +34,17 @@ steps:
 - id: 5
   title: 'Simulation campaign (~950 runs: 5 methods x 15 cells x n=10, S0, ablation)'
   estimate: 3-5 machine-days
-  status: pending
-  note: ''
-  thread: ''
-  updated: null
+  status: done
+  note: S3_v2 120/120, S4_v2 154/160 (sin norecovery; fallidas excluidas por politica)
+  thread: Diagnose S3 reinspection bug
+  updated: 2026-12-03 15:25
 - id: 6
   title: Paired statistical analysis
   estimate: 1-2 d
-  status: pending
-  note: ''
-  thread: ''
-  updated: null
+  status: done
+  note: 'paired_analysis_v2 final: 480/480, n=10 en todas las celdas, 0 exclusiones de T_reinsp'
+  thread: Diagnose S3 reinspection bug
+  updated: 2026-12-04 18:40
 - id: 7
   title: Rewrite and submit
   estimate: 3-5 d
