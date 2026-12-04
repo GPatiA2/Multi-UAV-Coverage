@@ -66,6 +66,9 @@ from as2_interface.mission_manager import MissionInterpreter
 from utils.waypoint_markers import publish_panel_markers, publish_ground_marker, WaypointMarkerTracker
 from utils.waypoint_progress import WaypointProgressTracker, collect_waypoints, REACH_DIST
 
+# After full first-pass coverage, how long to wait for queued panel re-inspections
+REINSPECT_GRACE_S = 60.0
+
 POSE_TIMEOUT = 10.0
 
 
@@ -195,12 +198,19 @@ class MissionSender(Node):
         # Drones reported failed on any KB; with none left the mission can never
         # finish, so run() gives up instead of waiting for the batch timeout.
         self._failed: set = set()
+        # Panel re-inspections ('<wp> panelStatus anomaly') not yet re-flown: the
+        # run is complete only once they are (see _on_pose).
+        self._pending_reinsp: dict = {}
+        self._seen_anomalies: set = set()
+        self._coords: dict = {}
+        self._wp_xy: dict = {}
+        self._all_visited_at: float | None = None
         self._pubs = {
             drone: self.create_publisher(MissionUpdate, f'/{drone}/mission_update', 10)
             for drone in plans
         }
 
-    def _on_pose(self, msg):
+    def _on_pose(self, msg, drone: str = ''):
         if self._progress_tracker is None:
             return
         p = msg.pose.position
@@ -208,14 +218,46 @@ class MissionSender(Node):
             self._last_new_visit = time.monotonic()
         if self._wp_tracker is not None:
             self._wp_tracker.mark_visited_near([p.x, p.y, p.z], REACH_DIST)
+        for wp, away in list(self._pending_reinsp.items()):
+            xy = self._wp_xy.get(wp)
+            if not xy:
+                continue
+            # a drone hovering over the panel when the anomaly fires has not
+            # re-inspected it: it must leave the panel and come back
+            if (p.x - xy[0]) ** 2 + (p.y - xy[1]) ** 2 > REACH_DIST ** 2:
+                away.add(drone)
+            elif drone in away:
+                del self._pending_reinsp[wp]
         if self._progress_tracker.all_visited():
-            self._done_event.set()
+            # A re-inspected panel already counts as visited, so the coverage alone
+            # would end the run while a re-visit is still queued (often at the end
+            # of the winner's route). Wait for it, within a grace period, so a
+            # re-inspection that is never flown still lets the run finish.
+            if self._all_visited_at is None:
+                self._all_visited_at = time.monotonic()
+            if not self._pending_reinsp:
+                self._done_event.set()
+            elif time.monotonic() - self._all_visited_at > REINSPECT_GRACE_S:
+                print(f'[send_mission] re-inspection(s) {sorted(self._pending_reinsp)} not flown '
+                      f'{REINSPECT_GRACE_S:.0f} s after full coverage — finishing')
+                self._pending_reinsp.clear()
+                self._done_event.set()
 
     def _on_fact(self, msg) -> None:
         for line in msg.data.split('\n'):
             p = line.split()
             if len(p) >= 3 and p[1] == 'droneStatus' and p[2] == 'failed':
                 self._failed.add(p[0])
+            elif len(p) >= 3 and p[1] in ('xCoord', 'yCoord'):
+                self._coords.setdefault(p[0], {})[p[1]] = float(p[2].strip('"'))
+                c = self._coords[p[0]]
+                if 'xCoord' in c and 'yCoord' in c:
+                    self._wp_xy[p[0]] = (c['xCoord'], c['yCoord'])
+            elif len(p) >= 3 and p[1] == 'panelStatus' and p[2] == 'anomaly':
+                # broadcast to every drone's KB: register each anomaly once
+                if p[0] not in self._seen_anomalies:
+                    self._seen_anomalies.add(p[0])
+                    self._pending_reinsp[p[0]] = set()  # drones seen away from it since
 
     def run(self) -> bool:
         from geometry_msgs.msg import PoseStamped
@@ -255,7 +297,7 @@ class MissionSender(Node):
                 self.create_subscription(
                     PoseStamped,
                     f'/{name}/self_localization/pose',
-                    self._on_pose,
+                    lambda m, _n=name: self._on_pose(m, _n),
                     pose_qos,
                 )
                 self.create_subscription(String, f'/{name}/kb/add_fact', self._on_fact, 10)

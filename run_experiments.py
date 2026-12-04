@@ -34,8 +34,10 @@ __license__ = 'BSD-3-Clause'
 import argparse
 import importlib.util
 import json
+import os
 import random
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -127,7 +129,9 @@ _KB_OPTS: dict = {
     'norecovery':    {'recovery': False},
     'oracle':        {'recovery_allocator': 'oracle'},
 }
-KB_OPTS_FILE = SCRIPT_DIR / '.kb_handler_opts.json'
+# Per-worker overrides (set by run_parallel.bash so parallel stacks don't share files)
+KB_OPTS_FILE = Path(os.environ.get('KB_HANDLER_OPTS', SCRIPT_DIR / '.kb_handler_opts.json'))
+LAUNCH_LOG = Path(os.environ.get('LAUNCH_LOG', SCRIPT_DIR / 'launch.log'))
 
 # Map from mode to the behavior config file that must be loaded by the stack
 _BEHAVIOR_CONFIG: dict = {
@@ -244,8 +248,11 @@ def _apply_params(payload: dict, params: dict, layer_params: dict,
             for f in failure
         }
     if reinspect and mode == 'centralized':
+        # 'xyz' (seeded schedule): re-inspect that panel, as the decentralized
+        # methods do; without it the executor falls back to the lookback re-visit
         result['panel_failure_injection'] = [
-            {'at_progress': float(r['at_progress']), 'lookback': int(r.get('lookback', 3))}
+            {'at_progress': float(r['at_progress']), 'lookback': int(r.get('lookback', 3)),
+             **({'xyz': [float(c) for c in r['xyz']]} if r.get('xyz') is not None else {})}
             if 'at_progress' in r else
             {'delay': float(r.get('delay', 30.0)), 'lookback': int(r.get('lookback', 3))}
             for r in reinspect
@@ -576,35 +583,140 @@ def launch_stack(config: SimConfig) -> None:
     behavior_cfg = _BEHAVIOR_CONFIG.get(config.mode)
     if behavior_cfg:
         cmd += ['-b', behavior_cfg]
-    with open(SCRIPT_DIR / 'launch.log', 'w') as log:
+    with open(LAUNCH_LOG, 'w') as log:
         subprocess.run(cmd, cwd=SCRIPT_DIR,
                        stdin=subprocess.DEVNULL,
                        stdout=log, stderr=log)
+
+
+# Every process of a stack launched by this run_experiments.py inherits this marker,
+# so stop_stack() can find nodes that outlived their tmux session (a stack stopped
+# while still booting leaves orphaned nodes; a stale /drone4 node then joins the
+# next run's path-lock peer set and deadlocks it).
+STACK_MARKER = f'IC_DCPP_STACK={os.getpid()}'
+os.environ['IC_DCPP_STACK'] = str(os.getpid())
+
+
+def _marked_pids() -> List[int]:
+    me, pids = os.getpid(), []
+    for d in Path('/proc').iterdir():
+        if not d.name.isdigit() or int(d.name) == me:
+            continue
+        try:
+            if STACK_MARKER.encode() in (d / 'environ').read_bytes().split(b'\0'):
+                pids.append(int(d.name))
+        except OSError:
+            pass
+    return pids
+
+
+def _kill_leftovers() -> None:
+    for sig, wait in ((signal.SIGINT, 3.0), (signal.SIGKILL, 1.0)):
+        pids = _marked_pids()
+        if not pids:
+            return
+        if sig == signal.SIGINT:
+            print(f'  [stop] {len(pids)} process(es) outlived the stack, killing', flush=True)
+        for pid in pids:
+            try:
+                os.kill(pid, sig)
+            except OSError:
+                pass
+        time.sleep(wait)
+
+
+def dump_diagnostics(run_dir: Path, reason: str) -> None:
+    """Save what is needed to explain a failed run: launch.log, every tmux pane and the
+    stack's processes (the panes die with the next stop_stack(), the log with the next launch)."""
+    out = run_dir / 'diagnostics'
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+        (out / 'reason.txt').write_text(f'{reason}\n{time.ctime()}\n')
+        if LAUNCH_LOG.exists():
+            shutil.copy2(LAUNCH_LOG, out / 'launch.log')
+        panes = subprocess.run(['tmux', 'list-panes', '-a', '-F',
+                                '#{session_name}:#{window_name}.#{pane_index}'],
+                               capture_output=True, text=True, timeout=10).stdout.split()
+        with open(out / 'tmux_panes.txt', 'w') as f:
+            for pane in panes:
+                text = subprocess.run(['tmux', 'capture-pane', '-p', '-J', '-S', '-300', '-t', pane],
+                                      capture_output=True, text=True, timeout=10).stdout
+                f.write(f'===== {pane}\n{text.rstrip()}\n\n')
+        with open(out / 'processes.txt', 'w') as f:
+            for pid in _marked_pids():
+                try:
+                    cmd = (Path('/proc') / str(pid) / 'cmdline').read_bytes().replace(b'\0', b' ')
+                    state = (Path('/proc') / str(pid) / 'stat').read_text().split()[2]
+                    f.write(f'{pid} {state} {cmd.decode(errors="replace")[:300]}\n')
+                except OSError:
+                    pass
+        print(f'  [diag] saved to {out}', flush=True)
+    except Exception as e:
+        print(f'  [diag] could not save diagnostics: {e}', flush=True)
 
 
 def stop_stack() -> None:
     subprocess.run(['bash', 'stop.bash'], cwd=SCRIPT_DIR,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(2)
+    _kill_leftovers()
 
 
-def wait_for_stack(drones: List[str], timeout: float = 40.0) -> bool:
-    """Poll ros2 topic list until all drone pose topics appear or timeout expires."""
-    expected = {f'/{d}/self_localization/pose' for d in drones}
-    deadline = time.time() + timeout
+_ros_node = None
+
+
+def _node():
+    """One long-lived rclpy node for readiness checks (None if rclpy is unavailable)."""
+    global _ros_node
+    try:
+        import rclpy
+        if _ros_node is None:
+            if not rclpy.ok():
+                rclpy.init()
+            _ros_node = rclpy.create_node('run_experiments_ready_watch')
+        return _ros_node
+    except Exception:
+        return None
+
+
+def _wait_pose_cli(expected: set, deadline: float) -> bool:
     while time.time() < deadline:
         try:
-            result = subprocess.run(
-                ['ros2', 'topic', 'list', '--spin-time', '2'],
-                capture_output=True, text=True, timeout=10,
-            )
-            active = set(result.stdout.splitlines())
-            if expected.issubset(active):
+            result = subprocess.run(['ros2', 'topic', 'list', '--spin-time', '2'],
+                                    capture_output=True, text=True, timeout=10)
+            if expected.issubset(set(result.stdout.splitlines())):
                 return True
         except subprocess.TimeoutExpired:
             pass
         time.sleep(1.0)
     return False
+
+
+def wait_for_stack(drones: List[str], timeout: float = 40.0) -> bool:
+    """Wait until a pose message has been received from every drone, or timeout expires.
+
+    Requires real messages, not just topic names: names of a stack that was just
+    killed linger in the DDS graph and would report a stack that is still booting
+    as ready. Falls back to polling `ros2 topic list` without rclpy.
+    """
+    expected = {f'/{d}/self_localization/pose' for d in drones}
+    deadline = time.time() + timeout
+    node = _node()
+    if node is None:
+        return _wait_pose_cli(expected, deadline)
+    import rclpy
+    from geometry_msgs.msg import PoseStamped
+    from rclpy.qos import qos_profile_sensor_data
+    got = set()
+    subs = [node.create_subscription(PoseStamped, t, lambda _m, t=t: got.add(t),
+                                     qos_profile_sensor_data) for t in expected]
+    try:
+        while time.time() < deadline and got != expected:
+            rclpy.spin_once(node, timeout_sec=0.5)
+    finally:
+        for sub in subs:
+            node.destroy_subscription(sub)
+    return got == expected
 
 
 # ---------------------------------------------------------------------------
@@ -748,6 +860,7 @@ def run_one(config: SimConfig, results_root: Path, stack_wait: float,
     if not ready:
         print(f'  [!] stack did not become ready after {stack_wait:.0f}s — aborting run', flush=True)
         print(f'  [!] check launch.log for errors (launch_as2.bash may have failed)', flush=True)
+        dump_diagnostics(run_dir, f'stack not ready after {stack_wait:.0f}s')
         return None
 
     print('  recording bag ...', flush=True)
@@ -788,6 +901,7 @@ def run_one(config: SimConfig, results_root: Path, stack_wait: float,
     except subprocess.TimeoutExpired:
         timed_out = True
         print(f'  [!] mission timed out after {timeout:.0f}s', flush=True)
+        dump_diagnostics(run_dir, f'mission timed out after {timeout:.0f}s')
     finally:
         _clear_kb_opts()
 
@@ -1081,6 +1195,21 @@ def print_comparison(results: Dict[str, Optional[dict]]) -> None:
 # Assume-running batch loop
 # ---------------------------------------------------------------------------
 
+def _shard(configs: List[SimConfig], k: int, n: int) -> List[SimConfig]:
+    """Expand reps into single runs (same names as the batch loop) and keep run j iff j % n == k.
+
+    Runs are interleaved, so every worker gets a mix of cells, methods and swarm sizes.
+    """
+    runs = []
+    for config in configs:
+        if config.times == 1:
+            runs.append(config)
+        else:
+            runs += [replace(config, name=f'{config.name}_r{r + 1}', times=1, rep=config.rep + r)
+                     for r in range(config.times)]
+    return [c for j, c in enumerate(runs) if j % n == k]
+
+
 def _status_entries(configs: List[SimConfig]) -> List[dict]:
     """One dashboard entry per run, in execution order (rep names match both loops)."""
     entries = []
@@ -1169,8 +1298,8 @@ def main() -> None:
                         help=f'YAML file with simulation configs (default: {DEFAULT_CONFIG_FILE.name})')
     parser.add_argument('--results-dir', type=Path, default=SCRIPT_DIR / 'results',
                         help='Root directory for all run outputs (default: results/)')
-    parser.add_argument('--stack-wait', type=float, default=40.0,
-                        help='Seconds to wait for the AS2 stack to become ready (default: 40)')
+    parser.add_argument('--stack-wait', type=float, default=120.0,
+                        help='Seconds to wait for the AS2 stack to become ready (default: 120; 5 drones need ~65 s)')
     parser.add_argument('--assume-running', action='store_true',
                         help='Skip initial stack launch; send missions to the already-running '
                              'stack and reset (stop+relaunch) between runs')
@@ -1184,6 +1313,12 @@ def main() -> None:
                         help='Where to append experiments that exhausted retries, in the same '
                              '`runs:` schema as experiments.yaml so it can be passed back via '
                              '--config to relaunch them (default: failed_experiments.yaml)')
+    parser.add_argument('--skip-done', action='store_true',
+                        help='Skip runs whose <results-dir>/<run>/metrics.yaml already exists '
+                             '(resume an interrupted campaign)')
+    parser.add_argument('--shard', default=None, metavar='K/N',
+                        help='Run only every N-th run starting at K (0-based), for parallel '
+                             'workers; see run_parallel.bash')
     args = parser.parse_args()
 
     if not args.config.exists():
@@ -1196,13 +1331,30 @@ def main() -> None:
         print(f'[run_experiments] no runs defined in {args.config}')
         sys.exit(1)
 
+    status_config = args.config
+    if args.skip_done:
+        all_runs = _shard(configs, 0, 1)
+        configs = [c for c in all_runs if not (args.results_dir / c.name / 'metrics.yaml').exists()]
+        print(f'[run_experiments] --skip-done: {len(all_runs) - len(configs)} run(s) already have '
+              f'metrics, {len(configs)} left')
+        if not configs:
+            sys.exit(0)
+    if args.shard:
+        k, n = (int(x) for x in args.shard.split('/'))
+        configs = _shard(configs, k, n)
+        tag = f'_w{k}'
+        status_config = args.config.with_name(f'{args.config.stem}{tag}{args.config.suffix}')
+        args.results_name = f'results{tag}.yaml'
+        args.failed_experiments_file = args.failed_experiments_file.with_name(
+            f'{args.failed_experiments_file.stem}{tag}{args.failed_experiments_file.suffix}')
+
     total_runs = sum(c.times for c in configs)
     print(f'[run_experiments] loaded {len(configs)} experiment(s), {total_runs} total run(s) from {args.config.name}')
 
     tracker = None
     if run_status is not None:
         tracker = run_status.open_campaign(
-            args.results_dir, args.config, _status_entries(configs),
+            args.results_dir, status_config, _status_entries(configs),
             mode='assume-running' if args.assume_running else 'full')
     try:
         _run_batch(args, configs, total_runs, tracker)
@@ -1254,7 +1406,7 @@ def _run_batch(args, configs: List[SimConfig], total_runs: int, tracker) -> None
 
     print_comparison(results)
 
-    results_path = args.results_dir / 'results.yaml'
+    results_path = args.results_dir / getattr(args, 'results_name', 'results.yaml')
     args.results_dir.mkdir(parents=True, exist_ok=True)
 
     def _serialisable(v):

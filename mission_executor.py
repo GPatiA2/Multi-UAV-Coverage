@@ -19,6 +19,7 @@ from utils.waypoint_markers import publish_panel_markers, publish_ground_marker,
 GROUND_Z = 0.1
 POSE_TIMEOUT = 10.0
 WAYPOINT_REACH_DIST = 0.5  # metres: drone is considered to have visited a waypoint within this radius
+PANEL_BUSY_DIST = 0.4  # metres: a panel this close (xy) to a drone is "under" it
 
 
 def _wp_key(wp: list) -> tuple:
@@ -51,6 +52,11 @@ def build_flight_plan(mission: dict, takeoff_height: float) -> dict:
                 waypoints.append(([float(point[0]), float(point[1]), float(point[2])], speed))
         flight[uav] = {"takeoff_height": takeoff_height, "waypoints": waypoints}
     return flight
+
+
+# PlatformStatus states in which an idle drone is on the ground and accepts takeoff
+GROUNDED_STATES = (0, 1)  # DISARMED, LANDED
+TAKING_OFF, FLYING = 2, 3
 
 
 def build_drone_plan(takeoff_height: float, waypoints: list) -> list:
@@ -120,6 +126,7 @@ class MissionExecutorNode:
         from rclpy.node import Node
         from as2_msgs.msg import MissionUpdate
         from geometry_msgs.msg import PoseStamped
+        from as2_msgs.msg import PlatformInfo
 
         self._MissionUpdate = MissionUpdate
         self._flight = flight
@@ -153,6 +160,7 @@ class MissionExecutorNode:
                         for name, plan in flight.items()}
         self._next_wp = {name: 0 for name in flight}
         self._cur_pos = {name: [0.0, 0.0, 0.0] for name in flight}
+        self._platform_state = {name: None for name in flight}  # PlatformStatus.state
         self._active = set(flight.keys())
         self._failed: set = set()          # every drone that has ever failed
         self._pending_failed: set = set()  # failed since the last _do_replan
@@ -182,6 +190,11 @@ class MissionExecutorNode:
             name: self._node.create_publisher(MissionUpdate, f'/{name}/mission_update', 10)
             for name in flight
         }
+        # Which panel each re-inspection targets and who flies it, recorded in the bag
+        # for the T_reinsp metric (the decentralized methods leave it in the KB)
+        from std_msgs.msg import String
+        self._String = String
+        self._reinsp_pub = self._node.create_publisher(String, '/panel_reinspection', 10)
 
         from rclpy.qos import QoSProfile, QoSReliabilityPolicy, QoSHistoryPolicy
         pose_qos = QoSProfile(
@@ -196,6 +209,18 @@ class MissionExecutorNode:
                 self._make_pose_cb(name),
                 pose_qos
             )
+            self._node.create_subscription(
+                PlatformInfo,
+                f'/{name}/platform/info',
+                self._make_platform_cb(name),
+                10
+            )
+
+    def _make_platform_cb(self, name: str):
+        def _cb(msg):
+            with self._lock:
+                self._platform_state[name] = msg.status.state
+        return _cb
 
     def _make_pose_cb(self, name: str):
         def _cb(msg):
@@ -256,6 +281,46 @@ class MissionExecutorNode:
                         self._reinspect_event.set()
         return _cb
 
+    def _idle(self, name: str) -> bool:
+        """True once a drone has visited all its waypoints: it is landing or landed
+        (call under lock). Such a drone must not be paused: PAUSE interrupts the land
+        behavior and leaves the platform FSM stuck in LANDING, rejecting every later
+        takeoff, go_to and land, so the mission never completes."""
+        return self._next_wp[name] >= len(self._wp_pos[name])
+
+    def _taking_off(self, name: str) -> bool:
+        """True while the platform FSM is in TAKING_OFF (call under lock). Like a land,
+        a takeoff must not be paused or reset: cancelling it leaves the FSM in EMERGENCY."""
+        return self._platform_state[name] == TAKING_OFF
+
+    def _send_when_settled(self, name: str, steps: list, idle: bool,
+                           timeout: float = 60.0) -> None:
+        """Publish a new plan (starting with takeoff) once the drone's land (idle drone)
+        or takeoff has finished.
+
+        Waits for the platform FSM to reach LANDED/DISARMED (or FLYING after a takeoff),
+        not for a low altitude: the land behavior is still running near the ground, and
+        the EXECUTE resets the mission interpreter, which cancels that land or takeoff and
+        leaves the FSM in EMERGENCY (then takeoff and every go_to are rejected and the
+        mission never completes)."""
+        target = GROUNDED_STATES if idle else (FLYING,)
+        def _wait_and_send():
+            deadline = time.time() + timeout
+            state = None
+            while time.time() < deadline:
+                with self._lock:
+                    state = self._platform_state[name]
+                if state in target:
+                    break
+                time.sleep(0.2)
+            else:
+                print(f'[{name}] still not settled after {timeout:.0f}s (state {state})',
+                      flush=True)
+            time.sleep(1.0)  # let the land/takeoff behavior report its result first
+            print(f'[{name}] settled (state {state}), sending new plan', flush=True)
+            self._publish(name, self._MissionUpdate.EXECUTE, steps)
+        threading.Thread(target=_wait_and_send, daemon=True).start()
+
     def _progress(self) -> float:
         """Fraction of the coverage waypoints visited so far (call under lock)."""
         if self._progress_tracker is None:
@@ -283,6 +348,8 @@ class MissionExecutorNode:
             self._pending_failed.clear()
             self._failure_event.clear()
             survivors = sorted(self._active - self._failed)
+            idle = {n for n in survivors if self._idle(n)}
+            busy = idle | {n for n in survivors if self._taking_off(n)}
 
         if not newly_failed:
             return
@@ -295,8 +362,10 @@ class MissionExecutorNode:
         for name in newly_failed:
             self._publish(name, self._MissionUpdate.STOP)
         for name in survivors:
-            self._publish(name, self._MissionUpdate.PAUSE)
-        print(f'[replan] stopped {newly_failed}, paused {survivors}')
+            if name not in busy:
+                self._publish(name, self._MissionUpdate.PAUSE)
+        print(f'[replan] stopped {newly_failed}, paused {sorted(set(survivors) - busy)}'
+              + (f', idle (landing/landed) {sorted(idle)}' if idle else ''))
 
         time.sleep(0.3)  # let drones stabilise before reading their poses
 
@@ -376,8 +445,11 @@ class MissionExecutorNode:
             if self._total_wps == 0:
                 self._done_event.set()
 
-        for name, (_, steps) in new_plans.items():
-            self._publish(name, self._MissionUpdate.EXECUTE, steps)
+        for name, (combined, steps) in new_plans.items():
+            if name not in busy:
+                self._publish(name, self._MissionUpdate.EXECUTE, steps)
+            elif name not in idle or combined:
+                self._send_when_settled(name, steps, idle=name in idle)
 
     def _binpat_split(self, survivors: list, cur: dict, path: list) -> list:
         """Split `path` (in order) among survivors with (Powell-)BINPAT from their poses."""
@@ -387,37 +459,9 @@ class MissionExecutorNode:
         return Swarm.distribute_path('binpat', init_list, last_list, path, w_list,
                                      use_powell=self._use_powell)
 
-    def _do_reinspect(self) -> None:
-        """Handle one queued panel-anomaly trigger. Safe to call repeatedly —
-        each call drains one entry from `_pending_reinspect`, so several panel
-        anomalies scheduled at different delays each get their own re-visit
-        instead of only the first one being handled."""
-        with self._lock:
-            if not self._pending_reinspect:
-                self._reinspect_event.clear()
-                return
-            cfg = self._pending_reinspect.pop(0)
-            if not self._pending_reinspect:
-                self._reinspect_event.clear()
-
-        lookback = int(cfg.get('lookback', 3))
-
-        with self._lock:
-            active = sorted(self._active)
-            history_snap = list(self._visited_history[-lookback:])
-            remaining_own = {
-                n: [(self._wp_pos[n][j], self._wp_spd[n][j])
-                    for j in range(self._next_wp[n], len(self._wp_pos[n]))]
-                for n in active
-            }
-
-        # Pause all active drones
-        for name in active:
-            self._publish(name, self._MissionUpdate.PAUSE)
-        print(f'[reinspect] paused {active}', flush=True)
-        time.sleep(0.3)
-
-        # Pick the drone that most recently visited a waypoint
+    def _lookback_reinspect(self, history_snap: list, active: list, remaining_own: dict):
+        """Legacy re-inspection: the drone that most recently visited a waypoint
+        re-flies its own waypoints among the last `lookback` fleet visits."""
         reinspect_drone = None
         for drone_name, _ in reversed(history_snap):
             if drone_name in active:
@@ -437,12 +481,109 @@ class MissionExecutorNode:
             if drone_name == reinspect_drone
         ]
         print(f'[reinspect] {reinspect_drone} will re-visit {len(reinspect_pts)} waypoint(s)', flush=True)
+        return reinspect_drone, reinspect_pts + remaining_own[reinspect_drone]
 
-        # Build new plans: reinspect + remaining for the reinspect drone; remaining-only for others
+    def _scheduled_reinspect(self, cfg: dict, active: list, busy: set, idle: set,
+                             remaining_own: dict):
+        """Re-inspect the seeded schedule's panel, as the decentralized methods do.
+
+        Same panel rule as failure_injector._resolve_scheduled_panel: the scheduled
+        panel if it has been inspected, else the inspected panel nearest to it. The
+        panel goes to the drone (and route position) with the cheapest insertion.
+        """
+        sx, sy, sz = (float(c) for c in cfg['xyz'])
+        with self._lock:
+            visited = self._progress_tracker.visited_points() if self._progress_tracker else []
+            cur = {n: list(self._cur_pos[n]) for n in active}
+        d2 = lambda p: (p[0] - sx) ** 2 + (p[1] - sy) ** 2
+        # Skip a panel with a drone right over it: cheapest insertion would put it at
+        # that drone's own position, a re-inspection without moving. Same rule as
+        # failure_injector._resolve_scheduled_panel (PANEL_BUSY_DIST).
+        visited = [p for p in visited
+                   if not any((c[0] - p[0]) ** 2 + (c[1] - p[1]) ** 2 <= PANEL_BUSY_DIST ** 2
+                              for c in cur.values())]
+        if not visited:
+            panel = [sx, sy]
+        else:
+            panel = min(visited, key=d2)
+            if d2(panel) > 1e-6:
+                print(f'[reinspect] scheduled panel ({sx:.1f}, {sy:.1f}) not inspected yet — using '
+                      f'nearest inspected ({panel[0]:.1f}, {panel[1]:.1f})', flush=True)
+        target = [float(panel[0]), float(panel[1]), sz]
+
+        # Cheapest insertion over every drone still flying its route (a landing or
+        # landed drone only if none is), from its current position.
+        candidates = [n for n in active if n not in busy] or list(active)
+        best = None
+        for name in candidates:
+            route = [cur[name]] + [wp[0] for wp in remaining_own[name]]
+            for i in range(1, len(route) + 1):
+                a = route[i - 1]
+                cost = math.dist(a[:2], target[:2])
+                if i < len(route):
+                    b = route[i]
+                    cost += math.dist(target[:2], b[:2]) - math.dist(a[:2], b[:2])
+                if best is None or cost < best[0]:
+                    best = (cost, name, i - 1)
+        _, drone, pos = best
+        own = remaining_own[drone]
+        speed = (_nearest_speed(target, [wp[0] for wp in own], [wp[1] for wp in own])
+                 if own else 2.0)
+        combined = own[:pos] + [(target, speed)] + own[pos:]
+        print(f'[reinspect] {drone} re-inspects ({target[0]:.1f}, {target[1]:.1f}) at route '
+              f'position {pos} of {len(own)}', flush=True)
+        msg = self._String()
+        msg.data = json.dumps({'drone': drone, 'xyz': target,
+                               'scheduled_xyz': [sx, sy, sz]})
+        self._reinsp_pub.publish(msg)
+        return drone, combined
+
+    def _do_reinspect(self) -> None:
+        """Handle one queued panel-anomaly trigger. Safe to call repeatedly —
+        each call drains one entry from `_pending_reinspect`, so several panel
+        anomalies scheduled at different delays each get their own re-visit
+        instead of only the first one being handled."""
+        with self._lock:
+            if not self._pending_reinspect:
+                self._reinspect_event.clear()
+                return
+            cfg = self._pending_reinspect.pop(0)
+            if not self._pending_reinspect:
+                self._reinspect_event.clear()
+
+        lookback = int(cfg.get('lookback', 3))
+
+        with self._lock:
+            active = sorted(self._active)
+            idle = {n for n in active if self._idle(n)}
+            busy = idle | {n for n in active if self._taking_off(n)}
+            history_snap = list(self._visited_history[-lookback:])
+            remaining_own = {
+                n: [(self._wp_pos[n][j], self._wp_spd[n][j])
+                    for j in range(self._next_wp[n], len(self._wp_pos[n]))]
+                for n in active
+            }
+
+        # Pause the drones still flying their route (see _idle for why not the others)
+        for name in active:
+            if name not in busy:
+                self._publish(name, self._MissionUpdate.PAUSE)
+        print(f'[reinspect] paused {sorted(set(active) - busy)}'
+              + (f', idle (landing/landed) {sorted(idle)}' if idle else ''), flush=True)
+        time.sleep(0.3)
+
+        if cfg.get('xyz') is not None:
+            reinspect_drone, combined_own = self._scheduled_reinspect(
+                cfg, active, busy, idle, remaining_own)
+        else:
+            reinspect_drone, combined_own = self._lookback_reinspect(
+                history_snap, active, remaining_own)
+
+        # Build new plans: reinspection inserted for the reinspect drone; remaining-only for others
         new_plans = {}
         for name in active:
             if name == reinspect_drone:
-                combined = reinspect_pts + remaining_own[name]
+                combined = combined_own
             else:
                 combined = remaining_own[name]
             new_plans[name] = (combined, build_drone_plan(self._takeoff_height, combined))
@@ -456,8 +597,11 @@ class MissionExecutorNode:
             if self._total_wps == 0:
                 self._done_event.set()
 
-        for name, (_, steps) in new_plans.items():
-            self._publish(name, self._MissionUpdate.EXECUTE, steps)
+        for name, (combined, steps) in new_plans.items():
+            if name not in busy:
+                self._publish(name, self._MissionUpdate.EXECUTE, steps)
+            elif name not in idle or combined:
+                self._send_when_settled(name, steps, idle=name in idle)
 
     def run(self) -> None:
         import rclpy

@@ -40,6 +40,8 @@ from utils.waypoint_progress import (WaypointProgressTracker, collect_waypoints,
 
 
 _MIN_PROGRESS_GAP = 0.07
+# metres: a panel this close (xy) to a drone is "under" it (VISIT_THRESHOLD of the metrics)
+PANEL_BUSY_DIST = 0.4
 
 
 class FailureInjectorNode(Node):
@@ -73,6 +75,7 @@ class FailureInjectorNode(Node):
         # Pose-based tracker — uses the shared WaypointProgressTracker so completion is
         # measured identically to send_mission.py
         self._pose_tracker: WaypointProgressTracker | None = None
+        self._cur_xy: dict = {}  # drone_ns -> (x, y), latest pose
         if mission_file:
             try:
                 import yaml
@@ -118,7 +121,7 @@ class FailureInjectorNode(Node):
                 self._make_mission_update_cb(ns), 10)
             self.create_subscription(
                 PoseStamped, f'/{ns}/self_localization/pose',
-                self._make_pose_cb(), pose_qos)
+                self._make_pose_cb(ns), pose_qos)
 
         # One publisher per drone KB
         self._kb_pubs = {
@@ -182,10 +185,11 @@ class FailureInjectorNode(Node):
             self._mission_ids[ns] = msg.mission_id
         return _cb
 
-    def _make_pose_cb(self):
+    def _make_pose_cb(self, ns: str):
         def _cb(msg) -> None:
+            p = msg.pose.position
+            self._cur_xy[ns] = (p.x, p.y)
             if self._pose_tracker is not None:
-                p = msg.pose.position
                 self._pose_tracker.mark_near(p.x, p.y)
         return _cb
 
@@ -440,10 +444,21 @@ class FailureInjectorNode(Node):
             p = self._wp_xyz.get(wp_id)
             return float('inf') if p is None else sum((a - b) ** 2 for a, b in zip(p, entry['xyz']))
 
+        # A panel with a drone right over it when the anomaly fires would be
+        # "re-inspected" without moving (the hybrid inserts it at that drone's own
+        # position): skip it and take the next inspected panel. Same rule in
+        # mission_executor._scheduled_reinspect.
+        def _under_drone(wp_id):
+            p = self._wp_xyz.get(wp_id)
+            return p is not None and any(
+                (x - p[0]) ** 2 + (y - p[1]) ** 2 <= PANEL_BUSY_DIST ** 2
+                for x, y in self._cur_xy.values())
+
         target = min(self._wp_xyz, key=_d2)
         finished: set = set()
         for fs in self._drone_finished.values():
             finished |= fs
+        finished = {wp for wp in finished if not _under_drone(wp)}
         if target in finished:
             entry['panel_used'] = target
             return target
@@ -452,7 +467,7 @@ class FailureInjectorNode(Node):
             return None
         used = min(finished, key=_d2)
         self.get_logger().warn(
-            f'[reinspect {i}] scheduled {target} not inspected yet — using nearest '
+            f'[reinspect {i}] scheduled {target} not inspected yet or under a drone — using nearest '
             f'inspected {used} ({_d2(used) ** 0.5:.1f} m away)')
         entry['panel_used'] = used
         return used

@@ -105,6 +105,10 @@ class WaypointProgressTracker:
             return True
         return False
 
+    def visited_points(self) -> list:
+        """[x, y] of every waypoint visited so far."""
+        return [list(self._wps[i]) for i in sorted(self._visited)]
+
     def progress(self) -> tuple:
         """Return (n_visited, n_total)."""
         return len(self._visited), len(self._wps)
