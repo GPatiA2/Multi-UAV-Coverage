@@ -149,6 +149,37 @@ def _allocator_path(ctx: KBHandlerContext, assigned: list, height: float, prefix
     return [[float(r['x']), float(r['y']), height] for r in ordered]
 
 
+def _rank_facts(query, subject: str = '?p') -> list:
+    """Exact '<point> pathRank "<rank>"' facts matching `subject`.
+
+    knowledge_core cannot retract a wildcard whose object is a literal: a removal
+    of '<point> pathRank ?r' is silently ignored, so ranks must be removed one by
+    one with their exact value.
+    """
+    var = subject.lstrip('?') if subject.startswith('?') else None
+    rows = query([f'{subject} pathRank ?rank'])
+    return [f'{r[var] if var else subject} pathRank "{r["rank"].strip(chr(34))}"' for r in rows]
+
+
+# Last mission_id the handlers sent to this drone, kept on its KBHandlerContext
+# (kb_parsing loads this file once per handler, so module globals are not shared
+# between handlers). mission_status is published at 2 Hz, so two auctions
+# completing close together (e.g. a failure recovery and a panel re-auction) read
+# a stale id: the PAUSE between them carried the previous id and was ignored, and
+# the second route reused the first one's id, so two missions ran at once and
+# their go_to's cancelled each other until both drained.
+def _running_mid(ctx: KBHandlerContext) -> int:
+    """Id of the mission the drone is executing (or was last sent)."""
+    status = ctx.mission_status.mission_id if ctx.mission_status else 0
+    return max(status, getattr(ctx, 'sent_mission_id', 0))
+
+
+def _new_mid(ctx: KBHandlerContext, offset: int = 1) -> int:
+    mid = _running_mid(ctx) + offset
+    ctx.sent_mission_id = mid
+    return mid
+
+
 def on_auction_started(bindings: list, ctx: KBHandlerContext) -> None:
     """Stop the running mission so the drone hovers while the auction runs."""
     print(f'[kb_monitor] {ctx.drone_namespace}: auction started detected')
@@ -162,7 +193,7 @@ def on_auction_started(bindings: list, ctx: KBHandlerContext) -> None:
 
     msg = MissionUpdate()
     msg.drone_id = ctx.drone_namespace
-    msg.mission_id = ctx.mission_status.mission_id
+    msg.mission_id = _running_mid(ctx)
     msg.action = MissionUpdate.PAUSE
     ctx.publish_mission_update(msg)
     print(f'[kb_monitor] {ctx.drone_namespace}: auction started - mission paused')
@@ -267,7 +298,8 @@ def _do_failure_recovery(ctx: KBHandlerContext, failed_drone: str) -> None:
         ctx.remove_fact(f"{r['point']} assignedTo ?d")
         ctx.remove_fact(f"{r['point']} xCoord ?x")
         ctx.remove_fact(f"{r['point']} yCoord ?y")
-        ctx.remove_fact(f"{r['point']} pathRank ?r")
+        for fact in _rank_facts(ctx.query, r['point']):
+            ctx.remove_fact(fact)
 
     mission = {
         'target': ctx.drone_namespace,
@@ -331,7 +363,7 @@ def _do_oracle_recovery(ctx: KBHandlerContext) -> None:
         _send_land_mission(ctx)
         return
 
-    peers, poses, pubs = {}, {}, {}
+    peers, poses, pubs, mids = {}, {}, {}, {}
     for ns in survivors:
         h = _QueryHelper(f'/{ns}/kb/query')
         peers[ns] = h
@@ -344,13 +376,24 @@ def _do_oracle_recovery(ctx: KBHandlerContext) -> None:
             PoseStamped, f'/{ns}/self_localization/pose',
             lambda m, _ns=ns: poses.__setitem__(_ns, [m.pose.position.x, m.pose.position.y]),
             qos_profile_sensor_data)
+        # The interpreter ignores a PAUSE whose mission_id is not the one it is
+        # executing, so pause each survivor's current mission (after an earlier
+        # auction it is no longer 0; with 0 the survivor kept flying its old route
+        # and its old and new go_to's cancelled each other, skipping waypoints).
+        h._node.create_subscription(
+            String, f'/{ns}/mission_status',
+            lambda m, _ns=ns: mids.__setitem__(_ns, json.loads(m.data).get('mission_id')), 10)
     time.sleep(0.5)  # publishers/subscriptions discover their peers
+    deadline = time.time() + 2.0  # mission_status is published at 2 Hz
+    while len(mids) < len(survivors) and time.time() < deadline:
+        time.sleep(0.05)
 
     for ns in survivors:
         pause = MissionUpdate()
         pause.drone_id, pause.action = ns, MissionUpdate.PAUSE
-        pause.mission_id = 0
+        pause.mission_id = int(mids.get(ns) or 0)
         pubs[ns]['mission'].publish(pause)
+    print(f'[kb_monitor] {me}: oracle — paused missions {mids}')
     deadline = time.time() + 3.0
     while len(poses) < len(survivors) and time.time() < deadline:
         time.sleep(0.05)
@@ -384,24 +427,65 @@ def _do_oracle_recovery(ctx: KBHandlerContext) -> None:
     # on_panel_anomaly still needs to find a panel's coordinator.
     keep = {ns: [(r['p'], r['d']) for r in peers[ns].query(['?p assignedTo ?d'])
                  if r['p'] not in points] for ns in survivors}
+    # Every write is checked by querying the survivor's KB back: removals and adds
+    # travel on different topics, so on a loaded machine a late removal could wipe
+    # freshly added assignments, leaving points nobody flies to (the run then hangs).
+    def _count(ns, pattern):
+        try:
+            return len(peers[ns].query([pattern]))
+        except Exception:
+            return -1
+
+    def _oracle_ranks(ns):
+        prefix = f'{ORACLE_RANK_PREFIX}{seq % 10 ** 6:06d}'
+        try:
+            return sum(r['r'].strip('"').startswith(prefix)
+                       for r in peers[ns].query(['?p pathRank ?r']))
+        except Exception:
+            return -1
+
+    def _publish_until(ns, publish, done, what, timeout=6.0):
+        deadline = time.time() + timeout
+        while True:
+            publish()
+            t_retry = time.time() + 1.5
+            while time.time() < min(t_retry, deadline):
+                time.sleep(0.2)
+                if done():
+                    return True
+            if time.time() >= deadline:
+                print(f'[kb_monitor] {me}: oracle — {ns}: {what} not confirmed after {timeout:.0f} s')
+                return False
+
     for ns in survivors:
-        for pattern in ('?p assignedTo ?d', '?p pathRank ?r'):
+        def _clear(ns=ns):
+            # Only the assignments. Earlier ranks are not removed: knowledge_core
+            # ignores the '?p pathRank ?r' wildcard (literal object), so waiting for
+            # them to vanish never succeeded and the clear was re-published for the
+            # whole timeout; the late copies then wiped part of the new assignments
+            # (lost on the next route rebuild, e.g. a panel re-auction). The
+            # routes follow this solve's ranks only (prefix + seq, see _oracle_ranks).
             rm = String()
-            rm.data = pattern
+            rm.data = '?p assignedTo ?d'
             pubs[ns]['remove'].publish(rm)
-    time.sleep(0.3)
+        _publish_until(ns, _clear,
+                       lambda ns=ns: _count(ns, '?p assignedTo ?d') == 0, 'clear')
     for ns in survivors:
         facts = [f'{p} assignedTo {d}' for p, d in keep[ns]]
         for p, (x, y) in points.items():
             facts += [f'{p} xCoord "{x:.6f}"', f'{p} yCoord "{y:.6f}"',
                       f'{p} assignedTo {owner.get(p, ns)}']
-        for k, p in enumerate(res['routes'].get(ns, [])):
+        route = res['routes'].get(ns, [])
+        for k, p in enumerate(route):
             facts.append(f'{p} pathRank "{ORACLE_RANK_PREFIX}{seq % 10 ** 6:06d}{k:06d}"')
         add = String()
         add.data = '\n'.join(facts)
-        pubs[ns]['add'].publish(add)
+        n_assigned = len(keep[ns]) + len(points)
+        _publish_until(ns, lambda ns=ns, add=add: pubs[ns]['add'].publish(add),
+                       lambda ns=ns, n=n_assigned, r=len(route):
+                       _count(ns, '?p assignedTo ?d') == n and _oracle_ranks(ns) == r,
+                       f'{n_assigned} assignments + {len(route)} ranks')
     ctx.add_fact(f'oracle solveTime "{res["solve_s"]:.3f}"')
-    time.sleep(0.5)  # facts must land before the completion trigger
     for ns in survivors:
         done = String()
         done.data = f'{ns} auctionStatus completed'
@@ -425,13 +509,40 @@ def on_panel_anomaly(bindings: list, ctx: KBHandlerContext) -> None:
     non-owner drone's KB (no coordinator ever fired → no auction → drone stuck).
     """
     panel_id = bindings[0]['panel']
-    mid = ctx.mission_status.mission_id if ctx.mission_status else 0
+    mid = _running_mid(ctx)
 
-    panel_result = ctx.query([
-        f'{panel_id} assignedTo {ctx.drone_namespace}',
-        f'{panel_id} xCoord ?x',
-        f'{panel_id} yCoord ?y',
-    ])
+    # A failed drone neither coordinates nor bids: if it still owns the panel (it
+    # inspected it before failing) it would win the re-auction and never fly it.
+    # Its panels are then coordinated by the first surviving drone (by name).
+    failed = {b['drone'] for b in ctx.query(['?drone droneStatus ?s'])
+              if b.get('s', '').strip('"') == 'failed'}
+    if ctx.drone_namespace in failed:
+        print(f'[kb_monitor] {ctx.drone_namespace}: panel anomaly for {panel_id} — failed, no action')
+        return
+    # During an oracle recovery the assignments are cleared and rewritten on every
+    # survivor's KB; an anomaly arriving then finds no owner anywhere, nobody
+    # coordinates and the panel is never re-inspected. Wait for an owner to appear.
+    owners = set()
+    deadline = time.time() + 30.0
+    while not owners and time.time() < deadline:
+        owners = {r['d'] for r in ctx.query([f'{panel_id} assignedTo ?d'])}
+        if not owners:
+            time.sleep(0.5)
+    if not owners:
+        print(f'[kb_monitor] {ctx.drone_namespace}: {panel_id} has no owner after 30 s')
+    failed |= {b['drone'] for b in ctx.query(['?drone droneStatus ?s'])
+               if b.get('s', '').strip('"') == 'failed'}
+    survivors = sorted(set(ctx.get_active_namespaces()) | {ctx.drone_namespace})
+    survivors = [ns for ns in survivors if ns not in failed]
+    if ctx.drone_namespace in owners:
+        coordinator = ctx.drone_namespace
+    elif owners and owners <= failed and survivors and survivors[0] == ctx.drone_namespace:
+        coordinator = ctx.drone_namespace
+        print(f'[kb_monitor] {ctx.drone_namespace}: {panel_id} owned by failed {sorted(owners)} '
+              f'— coordinating its re-auction')
+    else:
+        coordinator = None
+    panel_result = ctx.query([f'{panel_id} xCoord ?x', f'{panel_id} yCoord ?y']) if coordinator else []
 
     if not panel_result:
         print(f'[kb_monitor] {ctx.drone_namespace}: panel anomaly for {panel_id} — not coordinator, no action')
@@ -457,9 +568,26 @@ def on_panel_anomaly(bindings: list, ctx: KBHandlerContext) -> None:
     # Remove the stale panel assignment so on_auction_completed won't double-count
     # it if this drone wins the re-auction.
     ctx.remove_fact(f'{panel_id} assignedTo ?d')
-    ctx.remove_fact(f'{panel_id} pathRank ?r')
+    for fact in _rank_facts(ctx.query, panel_id):
+        ctx.remove_fact(fact)
 
-    all_ns = list(set(ctx.get_active_namespaces()) | {ctx.drone_namespace})
+    # knowledge_core serves add_fact and remove_fact on separate subscriptions, one
+    # message per loop, so on a loaded machine these removals can be applied after
+    # the re-auction's own '<panel> assignedTo <winner>' write and wipe it: the
+    # winner then builds its route without the panel and it is never re-inspected.
+    # Launch the auction only once the KB confirms the removals.
+    # (only the facts the auction rewrites: a goto still flying to the panel keeps
+    # its 'to' record until it finishes, and on_auction_completed clears it then)
+    stale = [f'{panel_id} assignedTo ?d', f'{panel_id} pathRank ?r']
+    deadline = time.time() + 5.0
+    while any(ctx.query([p]) for p in stale):
+        if time.time() > deadline:
+            print(f'[kb_monitor] {ctx.drone_namespace}: removals for {panel_id} not confirmed '
+                  f'after 5 s — re-auctioning anyway')
+            break
+        time.sleep(0.1)
+
+    all_ns = survivors
 
     elements = [
         {
@@ -485,7 +613,7 @@ def on_panel_anomaly(bindings: list, ctx: KBHandlerContext) -> None:
 
     exec_msg = MissionUpdate()
     exec_msg.drone_id = ctx.drone_namespace
-    exec_msg.mission_id = mid + 2
+    exec_msg.mission_id = _new_mid(ctx, 2)
     exec_msg.action = MissionUpdate.EXECUTE
     exec_msg.mission = json.dumps(mission)
     ctx.publish_mission_update(exec_msg)
@@ -501,6 +629,13 @@ def on_auction_completed(bindings: list, ctx: KBHandlerContext) -> None:
 
     print(f'[kb_monitor] {ctx.drone_namespace}: removing auctionStatus facts from KB')
     ctx.remove_fact(f'{ctx.drone_namespace} auctionStatus ?status')
+
+    # A failed drone runs its own recovery auction as [auction, land]: a new route
+    # here would replace that land (cancelling it leaves the platform in EMERGENCY)
+    # and fly the failed drone again. Same check as on_auction_started.
+    if ctx.query([f'{ctx.drone_namespace} droneStatus ?status']):
+        print(f'[kb_monitor] {ctx.drone_namespace}: failed — no new route, landing continues')
+        return
 
     # If a drone raced through an anomalous panel before the STOP landed, its
     # goto-finished record would cause on_auction_completed to skip re-inspection.
@@ -588,9 +723,21 @@ def on_auction_completed(bindings: list, ctx: KBHandlerContext) -> None:
 
     mission = {'target': ctx.drone_namespace, 'plan': plan}
 
+    # The interpreter starts a new mission without stopping the one it is running.
+    # on_auction_started paused it, but when two auctions overlap the PAUSE can land
+    # while that mission is still being loaded and be ignored: both missions then
+    # run and each go_to cancels the other's, so their items "succeed" unflown.
+    # Stop the running mission explicitly first (a no-op if it is already paused).
+    stop = MissionUpdate()
+    stop.drone_id = ctx.drone_namespace
+    stop.mission_id = _running_mid(ctx)
+    stop.action = MissionUpdate.STOP
+    ctx.publish_mission_update(stop)
+    time.sleep(0.2)
+
     msg = MissionUpdate()
     msg.drone_id = ctx.drone_namespace
-    msg.mission_id = ctx.mission_status.mission_id + 1 if ctx.mission_status else 1
+    msg.mission_id = _new_mid(ctx)
     msg.action = MissionUpdate.EXECUTE
     msg.mission = json.dumps(mission)
     ctx.publish_mission_update(msg)
