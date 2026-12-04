@@ -151,24 +151,115 @@ def separation(records, t0: float) -> dict:
             't_below_collision': float((dmin < COLLISION_RADIUS).sum() * SEP_DT)}
 
 
-def reinspections(records, t0: float, reinspect: List[dict], anomaly_times: List[float]) -> list:
-    """Per scheduled re-inspection (in progress order): anomaly time, first time
-    any drone flies over the panel afterwards, and the delay between them."""
+def reinspect_targets(bag_path: Path) -> list:
+    """Panels actually re-inspected, in trigger order:
+    [(t_abs, panel, [x, y], failed_winner)]; failed_winner names the re-auction
+    winner when that drone had already failed (it can never fly the panel).
+
+    The schedule's panel is not always the one flown: failure_injector.py swaps in
+    the nearest inspected panel when it has not been inspected yet, and the hybrid
+    applies the same rule in mission_executor.py. Decentralized methods leave the
+    panel in the KB ('<wp> panelStatus anomaly' + its xCoord/yCoord facts); the
+    hybrid publishes it on /panel_reinspection.
+    """
+    import rosbag2_py
+    from rclpy.serialization import deserialize_message
+    from rosidl_runtime_py.utilities import get_message
+    from evaluate_metrics import _storage_id
+
+    reader = rosbag2_py.SequentialReader()
+    reader.open(rosbag2_py.StorageOptions(uri=str(bag_path), storage_id=_storage_id(bag_path)),
+                rosbag2_py.ConverterOptions('', ''))
+    type_map = {t.name: t.type for t in reader.get_all_topics_and_types()}
+    topics = [t for t in type_map if t.endswith('/kb/add_fact') or t == '/panel_reinspection']
+    if not topics:
+        return []
+    reader.set_filter(rosbag2_py.StorageFilter(topics=topics))
+    coords, anomalies, hybrid, winners, failed = {}, [], [], {}, set()
+    while reader.has_next():
+        topic, raw, ts_ns = reader.read_next()
+        t = ts_ns * 1e-9
+        msg = deserialize_message(raw, get_message(type_map[topic]))
+        if topic == '/panel_reinspection':
+            d = json.loads(msg.data)
+            hybrid.append((t, None, [float(d['xyz'][0]), float(d['xyz'][1])]))
+            continue
+        for line in msg.data.split('\n'):
+            p = line.split(maxsplit=2)
+            if len(p) < 3:
+                continue
+            if p[1] in ('xCoord', 'yCoord'):
+                coords.setdefault(p[0], {})[p[1]] = float(p[2].strip('"'))
+            elif p[1] == 'panelStatus' and p[2].startswith('anomaly') \
+                    and p[0] not in [a[1] for a in anomalies]:
+                anomalies.append((t, p[0]))  # broadcast to every KB: keep the first
+            elif p[1] == 'droneStatus' and p[2].startswith('failed'):
+                failed.add(p[0])
+            elif p[1] == 'assignedTo' and p[0] in [a[1] for a in anomalies] \
+                    and p[0] not in winners:
+                winners[p[0]] = (p[2], set(failed))  # re-auction winner, failed so far
+    if hybrid:
+        return [h + (None,) for h in hybrid]
+    out = []
+    for t, wp in anomalies:
+        c = coords.get(wp, {})
+        xy = [c['xCoord'], c['yCoord']] if 'xCoord' in c and 'yCoord' in c else None
+        winner, failed_then = winners.get(wp, (None, set()))
+        out.append((t, wp, xy, winner if winner in failed_then else None))
+    return out
+
+
+def reinspections(records, t0: float, reinspect: List[dict], anomaly_times: List[float],
+                  targets: Optional[list] = None) -> list:
+    """Per scheduled re-inspection (in progress order): anomaly time, the panel
+    actually re-inspected, the first time a drone flies back over it, and the delay.
+
+    A drone already over the panel when the anomaly fires has not re-inspected it:
+    it must leave the panel (VISIT_THRESHOLD) and come back.
+    """
     from evaluate_metrics import VISIT_THRESHOLD
+    r2 = VISIT_THRESHOLD ** 2
     sched = sorted(reinspect, key=lambda e: e.get('at_progress', 0))
+    targets = targets or []
     out = []
     for k, ev in enumerate(sched):
         xyz = ev.get('xyz')
-        t_an = anomaly_times[k] if k < len(anomaly_times) else None
+        panel = ev.get('waypoint')
+        if k < len(targets) and targets[k][2] is not None:
+            t_an = round(targets[k][0] - t0, 2)
+            xy = targets[k][2]
+            panel = targets[k][1] or panel
+        else:
+            t_an = anomaly_times[k] if k < len(anomaly_times) else None
+            xy = xyz[:2] if xyz is not None else None
         t_rev = None
-        if xyz is not None and t_an is not None:
+        excluded = None
+        if k < len(targets) and len(targets[k]) > 3 and targets[k][3]:
+            excluded = f're-auctioned to failed drone {targets[k][3]}'
+        if xy is not None and t_an is not None:
             for r in records.values():
+                away = False
                 for t, x, y, _z in r.poses:
-                    if t - t0 > t_an and (x - xyz[0]) ** 2 + (y - xyz[1]) ** 2 <= VISIT_THRESHOLD ** 2:
+                    if t - t0 <= t_an:
+                        continue
+                    near = (x - xy[0]) ** 2 + (y - xy[1]) ** 2 <= r2
+                    if not near:
+                        away = True
+                    elif away:
                         t_rev = t - t0 if t_rev is None else min(t_rev, t - t0)
                         break
-        out.append({'waypoint': ev.get('waypoint'), 't_anomaly': t_an, 't_revisit': t_rev,
-                    'delay': (t_rev - t_an) if (t_rev is not None and t_an is not None) else None})
+        if t_rev is None and excluded is None and xy is not None and t_an is not None:
+            # a drone already over the panel when the anomaly fires and kept on it
+            # (hybrid: cheapest insertion at its own position) never leaves it
+            at = [min(rr.poses, key=lambda q: abs(q[0] - t0 - t_an)) for rr in records.values()
+                  if rr.poses]
+            if any((x - xy[0]) ** 2 + (y - xy[1]) ** 2 <= r2 for _t, x, y, _z in at):
+                excluded = 'drone already over the panel at the anomaly'
+        out.append({'waypoint': panel, 'scheduled': ev.get('waypoint'), 'xy': xy,
+                    'excluded': excluded,
+                    't_anomaly': t_an, 't_revisit': t_rev,
+                    'delay': (t_rev - t_an) if (t_rev is not None and t_an is not None
+                                                and excluded is None) else None})
     return out
 
 
@@ -222,7 +313,8 @@ def bag_extract(run_dir: Path, drones: List[str], reinspect: Optional[List[dict]
         't_fail': fail_times[0] if fail_times else None,
         'fail_times': fail_times,
         'stops': [list(x) for x in stops],
-        'reinspections': reinspections(records, t0, reinspect or [], anomaly_times)
+        'reinspections': reinspections(records, t0, reinspect or [], anomaly_times,
+                                       reinspect_targets(run_dir / 'bag') if reinspect else [])
         if t0 is not None else [],
         'separation': separation(records, t0) if t0 is not None else {},
         'steps': steps, 'n_wps': n_wps, 't0': t0,

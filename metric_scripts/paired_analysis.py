@@ -329,7 +329,11 @@ def analyse(records: List[dict], ctx: Ctx, ref: str, others: Optional[List[str]]
                                    'detail': 'failure scheduled but no failure marker in the bag '
                                              '(loss_R, eta undefined)'})
                 for e in r['bag'].get('reinspections', []):
-                    if e.get('delay') is None:
+                    if e.get('excluded'):
+                        issues.append({'kind': 'reinspect_excluded', 'run': r['run'],
+                                       'detail': f'{e.get("waypoint")}: anomaly at '
+                                                 f'{e.get("t_anomaly")} s, {e["excluded"]}'})
+                    elif e.get('delay') is None:
                         issues.append({'kind': 'reinspect', 'run': r['run'],
                                        'detail': f'{e.get("waypoint")}: anomaly at '
                                                  f'{e.get("t_anomaly")} s, re-visit not found'})
@@ -631,7 +635,8 @@ def quality_report(records: List[dict], res: dict, baselines: Baselines, args) -
               'duplicate': 'Duplicate (cell, method, rep)', 'outlier': 'Makespan outliers',
               'incomplete': 'Incomplete coverage', 'comm': 'Communication not recorded',
               'oracle': 'Oracle solve time missing', 'event': 'Scheduled events not seen in bag',
-              'reinspect': 'Re-inspections not re-visited'}
+              'reinspect': 'Re-inspections not re-visited',
+              'reinspect_excluded': 'Re-inspections excluded from T_reinsp (reason given)'}
     for kind, title in titles.items():
         lines += ['', f'## {title}', '']
         lines += [f'- `{i["run"]}`: {i["detail"]}' for i in by_kind.get(kind, [])] or ['None.']
