@@ -1,0 +1,14 @@
+# S4_v2 rerun (2026-12-03): failed-drone re-auction fix; with --skip-done only the 25 runs moved out of campaign_S4_v2 (results/S4_v2_rerun25.txt) run again.
+# Paired campaign, scenario S4: every method reads the same seeded schedule
+# (experiments/failure_schedule.yaml), so rep r of each method has the same
+# failing drone(s), progress and panel. Regenerate with generate_failure_schedule.py.
+runs:
+- name: multi_panel_drone_failure
+  world_dir: config/exp_config/multi_panel_drone_failure
+  mission_dir: missions/multi_panel_drone_failure
+  modes:
+  - decentralized
+  - cbba
+  - oracle
+  times: 10
+  failure_schedule: experiments/failure_schedule.yaml

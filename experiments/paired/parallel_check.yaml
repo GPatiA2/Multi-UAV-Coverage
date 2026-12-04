@@ -1,0 +1,13 @@
+# Check that 2 parallel workers (run_parallel.bash) reproduce sequential metrics:
+# reps 1-2 of S3 N=2,3 for all three methods, compared against results/campaign_S3.
+runs:
+- name: multi_panel_failure_runs
+  world_dir: config/exp_config/multi_panel_failure_runs
+  mission_dir: missions/multi_panel_failure_runs
+  mission_glob: '*_count[23].yaml'
+  modes:
+  - centralized
+  - decentralized
+  - cbba
+  times: 2
+  failure_schedule: experiments/failure_schedule.yaml

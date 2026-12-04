@@ -1,0 +1,13 @@
+# Re-run of S3 for N=4,5 only: the first S3 launch used a 40 s stack wait and
+# every 4/5-drone run aborted before the stack was up (5 drones need ~65 s).
+runs:
+- name: multi_panel_failure_runs
+  world_dir: config/exp_config/multi_panel_failure_runs
+  mission_dir: missions/multi_panel_failure_runs
+  mission_glob: '*_count[45].yaml'
+  modes:
+  - centralized
+  - decentralized
+  - cbba
+  times: 10
+  failure_schedule: experiments/failure_schedule.yaml

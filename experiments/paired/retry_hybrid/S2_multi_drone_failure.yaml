@@ -1,0 +1,23 @@
+# S2_multi_drone_failure restricted to hybrid (centralized), one entry per mission so run names match the campaign.
+runs:
+- name: multi_drone_failure_multi_drone_failure_count3_centralized
+  times: 10
+  failure_schedule: experiments/failure_schedule.yaml
+  mission_file: missions/multi_drone_failure/multi_drone_failure_count3.yaml
+  world_file: config/exp_config/multi_drone_failure/multi_drone_failure_count3.yaml
+  modes:
+  - centralized
+- name: multi_drone_failure_multi_drone_failure_count4_centralized
+  times: 10
+  failure_schedule: experiments/failure_schedule.yaml
+  mission_file: missions/multi_drone_failure/multi_drone_failure_count4.yaml
+  world_file: config/exp_config/multi_drone_failure/multi_drone_failure_count4.yaml
+  modes:
+  - centralized
+- name: multi_drone_failure_multi_drone_failure_count5_centralized
+  times: 10
+  failure_schedule: experiments/failure_schedule.yaml
+  mission_file: missions/multi_drone_failure/multi_drone_failure_count5.yaml
+  world_file: config/exp_config/multi_drone_failure/multi_drone_failure_count5.yaml
+  modes:
+  - centralized

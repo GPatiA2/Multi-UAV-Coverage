@@ -1,0 +1,10 @@
+# One decentralized N=4 S3 run: checks the stale-peer deadlock fix and the readiness check.
+runs:
+- name: multi_panel_failure_runs
+  world_dir: config/exp_config/multi_panel_failure_runs
+  mission_dir: missions/multi_panel_failure_runs
+  mission_glob: '*_count4.yaml'
+  modes:
+  - cbba
+  times: 1
+  failure_schedule: experiments/failure_schedule.yaml

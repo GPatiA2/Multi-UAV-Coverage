@@ -1,0 +1,10 @@
+# S1_FailRun restricted to cbba + oracle: retry pass without hybrid N>=4 (parked 2026-12-01).
+runs:
+- name: FailRun
+  world_dir: config/exp_config/FailRun
+  mission_dir: missions/FailRun
+  modes:
+  - cbba
+  - oracle
+  times: 10
+  failure_schedule: experiments/failure_schedule.yaml

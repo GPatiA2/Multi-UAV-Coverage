@@ -1,0 +1,12 @@
+# S4_v2: relaunch of the oracle runs at N=2-4 that hung because of the oracle
+# _clear regression (fixed 2026-12-03 10:24 CET). Used with --skip-done, so only
+# the runs without metrics.yaml (the 12 hung ones) are run. Approved by Guille.
+runs:
+- name: multi_panel_drone_failure
+  world_dir: config/exp_config/multi_panel_drone_failure
+  mission_dir: missions/multi_panel_drone_failure
+  mission_glob: '*_count[234].yaml'
+  modes:
+  - oracle
+  times: 10
+  failure_schedule: experiments/failure_schedule.yaml

@@ -1,0 +1,37 @@
+# Two hybrid cells that always hung (idle drone paused mid-landing), rerun with the
+# mission_executor fix before the retry pass. Results in results/fixcheck_hybrid.
+runs:
+- name: fixcheck_S4_centralized_r2
+  world_dir: config/exp_config/multi_panel_drone_failure
+  mission_dir: missions/multi_panel_drone_failure
+  mission_glob: '*_count5.yaml'
+  modes: [centralized]
+  times: 1
+  rep: 2
+  failure_schedule: experiments/failure_schedule.yaml
+- name: fixcheck_S2_centralized_r1
+  world_dir: config/exp_config/multi_drone_failure
+  mission_dir: missions/multi_drone_failure
+  mission_glob: '*_count5.yaml'
+  modes: [centralized]
+  times: 1
+  rep: 1
+  failure_schedule: experiments/failure_schedule.yaml
+# Two oracle cells that hung (assignments lost to a late KB removal), rerun with the
+# verified-write fix in config/kb_handlers_reauction_colaware.py.
+- name: fixcheck_S1_oracle_r8
+  world_dir: config/exp_config/FailRun
+  mission_dir: missions/FailRun
+  mission_glob: '*_count4.yaml'
+  modes: [oracle]
+  times: 1
+  rep: 8
+  failure_schedule: experiments/failure_schedule.yaml
+- name: fixcheck_S2_oracle_r5
+  world_dir: config/exp_config/multi_drone_failure
+  mission_dir: missions/multi_drone_failure
+  mission_glob: '*_count5.yaml'
+  modes: [oracle]
+  times: 1
+  rep: 5
+  failure_schedule: experiments/failure_schedule.yaml

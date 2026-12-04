@@ -1,0 +1,12 @@
+# Re-inspection fix check under load: S3 N=4 and N=5, one rep, every S3 method.
+runs:
+- name: multi_panel_failure_runs
+  world_dir: config/exp_config/multi_panel_failure_runs
+  mission_dir: missions/multi_panel_failure_runs
+  mission_glob: '*_count[45].yaml'
+  modes:
+  - decentralized
+  - cbba
+  - centralized
+  times: 1
+  failure_schedule: experiments/failure_schedule.yaml

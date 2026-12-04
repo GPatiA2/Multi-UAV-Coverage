@@ -1,0 +1,11 @@
+# One hybrid N>=4 cell that hung (S1 N=4 r3: drone1 landing when drone0 fails), rerun
+# with the mission_executor fix that waits for LANDED/DISARMED before the new plan.
+runs:
+- name: landfix_S1_centralized_r3
+  world_dir: config/exp_config/FailRun
+  mission_dir: missions/FailRun
+  mission_glob: '*_count4.yaml'
+  modes: [centralized]
+  times: 1
+  rep: 3
+  failure_schedule: experiments/failure_schedule.yaml
