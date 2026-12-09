@@ -1,0 +1,14 @@
+# Nominal (no-failure) reference for rho / sigma and S3's Delta T: the S1-S4
+# mission of each N (FailRun_countN; No_Fail_Run differs for N=2,4,5) with no
+# failure schedule, so nothing is injected. One run per method and N: the
+# allocators are deterministic and nominal makespans repeat within ~1 %.
+# Oracle and no-recovery behave as the auction without failures, so they reuse it.
+runs:
+- name: S0_nominal
+  world_dir: config/exp_config/FailRun
+  mission_dir: missions/FailRun
+  modes:
+  - centralized
+  - decentralized
+  - cbba
+  times: 1

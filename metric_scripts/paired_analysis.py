@@ -670,7 +670,7 @@ def main() -> None:
     ap.add_argument('--table-metrics', nargs='*',
                     default=['eta', 't_alloc', 'dT_oracle', 't_reinsp', 'dT_nominal'])
     ap.add_argument('--legacy-metrics', nargs='*', default=['rho', 'sigma'])
-    ap.add_argument('--comm-metrics', nargs='*', default=['msgs', 'kbytes', 'lock_wait'])
+    ap.add_argument('--comm-metrics', nargs='*', default=['kappa', 'k_bytes', 'msgs', 'kbytes', 'lock_wait'])
     ap.add_argument('--safety-metrics', nargs='*', default=['d_min', 't_below_safety',
                                                               'lock_wait'])
     ap.add_argument('--figure-metrics', nargs='*', default=['eta', 'loss_R', 'dT_oracle',

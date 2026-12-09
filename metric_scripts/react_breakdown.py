@@ -23,8 +23,22 @@ injector itself, so neither includes a detection delay the other lacks):
   t_alloc   = the allocation alone (see allocation_time)
   t_overhead = t_react - t_alloc
 
-paired_metrics.py exposes t_alloc / t_overhead to paired_analysis.py from the
-CSV this writes, so run this first.
+Recovery communication (kappa), per failure, in the window
+[injection, EXECUTE + KAPPA_SLACK_S]:
+
+  k_msgs / k_bytes  inter-agent messages spent on the recovery: auction bids and
+                    item announcements on the CA gateway (auction, CBBA; lock
+                    traffic and panel re-auctions left out), or the central
+                    planner's mission_update STOP/PAUSE/EXECUTE to every drone
+                    (hybrid).  The auction family's own mission_update goes to
+                    the drone itself and is local.  The oracle bypasses the
+                    gateway on purpose (it is a bound), so it gets no kappa.
+  m_lost            the failed drone's waypoints it had not flown over by the injection
+                    (the work to redistribute, the same unit for every method)
+  kappa = sum k_bytes / sum m_lost over the run's failures  [bytes/wp]
+
+paired_metrics.py exposes t_alloc / t_overhead / kappa to paired_analysis.py
+from the CSV this writes, so run this first.
 
 Usage (inside the container, needs rclpy):
   python3 metric_scripts/react_breakdown.py results/campaign_S1_FailRun ... --out results/paired_analysis
@@ -35,10 +49,13 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from evaluate_metrics import read_bag  # noqa: E402
+from evaluate_metrics import VISIT_THRESHOLD, read_bag  # noqa: E402
 from paired_runs import _cache_path, _run_drones, iter_run_dirs  # noqa: E402
 
 _EXECUTE, _PAUSE, _STOP = 0, 3, 5
+KAPPA_SLACK_S = 2.0
+_AUCTION_TYPES = ('bid', 'auction_item_array')
+_KAPPA_METHODS = ('decentralized', 'cbba', 'nolock', 'centralized')
 # Coded sleeps between the first PAUSE and the start of the decision (s)
 HOLD = {'decentralized': 3.0, 'cbba': 3.0, 'nolock': 3.0, 'oracle': 0.5, 'centralized': 0.3}
 
@@ -92,11 +109,51 @@ def allocation_time(records, method: str, t_inj: float, execute: float, pause):
     return done[-1] - started[0] if done else None
 
 
+def recovery_traffic(bag_dir: Path, drones: list, method: str) -> list:
+    """(t, msgs, bytes) of every recovery-type inter-agent message in the bag."""
+    import rosbag2_py
+    from rclpy.serialization import deserialize_message
+    from as2_msgs.msg import LocalGenericMessage
+
+    if method == 'centralized':
+        topics = [f'/{d}/mission_update' for d in drones]
+    else:
+        topics = [f'/{d}/gateway_out' for d in drones]
+    reader = rosbag2_py.SequentialReader()
+    reader.open(rosbag2_py.StorageOptions(uri=str(bag_dir), storage_id='sqlite3'),
+                rosbag2_py.ConverterOptions('', ''))
+    reader.set_filter(rosbag2_py.StorageFilter(topics=topics))
+    out = []
+    while reader.has_next():
+        topic, raw, ts = reader.read_next()
+        if method == 'centralized':
+            out.append((ts * 1e-9, 1, len(raw)))
+            continue
+        msg = deserialize_message(raw, LocalGenericMessage)
+        if msg.type not in _AUCTION_TYPES or b'panel_anomaly' in bytes(msg.data):
+            continue
+        n = max(1, len(msg.agents))
+        out.append((ts * 1e-9, n, n * len(msg.data)))
+    return out
+
+
+def lost_waypoints(records, failed: str, t_inj: float) -> int:
+    """Waypoints assigned to `failed` that it has not flown over itself by t_inj
+    (other drones' transits cross the coverage grid and would count as visits)."""
+    pool = [(t, x, y) for t, x, y, _z in records[failed].poses if t <= t_inj]
+    th2 = VISIT_THRESHOLD ** 2
+    return sum(1 for (wx, wy) in records[failed].wp_assigned
+               if not any((x - wx) ** 2 + (y - wy) ** 2 <= th2 for _t, x, y in pool))
+
+
 def breakdown(run_dir: Path, rec: dict) -> list:
     method = rec['method']
     if method not in HOLD or not rec.get('failure'):
         return []
-    records = read_bag(run_dir / 'bag', _run_drones(run_dir, rec['mission']))
+    drones = _run_drones(run_dir, rec['mission'])
+    records = read_bag(run_dir / 'bag', drones)
+    traffic = (recovery_traffic(run_dir / 'bag', drones, method)
+               if method in _KAPPA_METHODS else None)
     out = []
     failures = sorted(rec['failure'], key=lambda f: f.get('at_progress', 0))
     for k, f in enumerate(failures):
@@ -128,6 +185,12 @@ def breakdown(run_dir: Path, rec: dict) -> list:
         row['t_alloc'] = allocation_time(records, method, t_inj, execute, pause)
         if row['t_alloc'] is not None:
             row['t_overhead'] = row['t_react'] - row['t_alloc']
+        if traffic is not None:
+            t_end = execute + KAPPA_SLACK_S
+            win = [(n, b) for t, n, b in traffic if t_inj - 1e-3 <= t <= t_end]
+            row['k_msgs'] = sum(n for n, _ in win)
+            row['k_bytes'] = sum(b for _, b in win)
+            row['m_lost'] = lost_waypoints(records, name, t_inj)
         out.append(row)
     return out
 
@@ -154,7 +217,8 @@ def main() -> None:
     df = pd.DataFrame(rows)
     args.out.mkdir(parents=True, exist_ok=True)
     df.to_csv(args.out / 'react_breakdown.csv', index=False)
-    cols = [c for c in ('t_react', 't_detect', 't_hold', 't_decide', 't_net', 't_alloc', 't_overhead') if c in df]
+    cols = [c for c in ('t_react', 't_detect', 't_hold', 't_decide', 't_net', 't_alloc', 't_overhead',
+                        'k_msgs', 'k_bytes', 'm_lost') if c in df]
     print(df.groupby(['scenario', 'n', 'method'])[cols].mean().round(2).to_string())
     print(df.groupby('method')[cols].describe().T.round(2).to_string())
 

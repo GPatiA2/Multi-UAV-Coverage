@@ -309,7 +309,7 @@ def _react(rec, col: str) -> Optional[float]:
             with REACT_BREAKDOWN.open() as f:
                 for row in csv.DictReader(f):
                     for k, v in row.items():
-                        if v and k.startswith('t_'):
+                        if v and k.startswith(('t_', 'k_', 'm_')):
                             _react_rows.setdefault(row['run'], {}).setdefault(k, []).append(float(v))
     vs = _react_rows.get(rec['run'], {}).get(col)
     return sum(vs) / len(vs) if vs else None
@@ -330,6 +330,26 @@ def t_overhead(rec, ctx):
     """T_react - T_alloc measured per failure from the injection: fixed holds,
     detection, mission/behavior start-up and KB handlers."""
     return _react(rec, 't_overhead')
+
+
+@run_metric('kappa', label=r'$\kappa$', unit='B/wp', higher_is_better=False, fmt='{:.0f}',
+            scenarios=_DRONE_FAILURE, exclude_methods=['oracle', 'norecovery'])
+def kappa(rec, ctx):
+    """M5a recovery communication per redistributed waypoint (react_breakdown.py):
+    inter-agent bytes from the injection to the recovery EXECUTE (+2 s), over the
+    failed drone's waypoints still unvisited at injection; summed over failures."""
+    _react(rec, 'k_bytes')  # loads the CSV
+    rows = _react_rows.get(rec['run'], {})
+    b, m = rows.get('k_bytes'), rows.get('m_lost')
+    return sum(b) / sum(m) if b and m and sum(m) > 0 else None
+
+
+@run_metric('k_bytes', label=r'$B_{\mathrm{rec}}$', unit='kB', higher_is_better=False,
+            fmt='{:.1f}', scenarios=_DRONE_FAILURE, exclude_methods=['oracle', 'norecovery'])
+def k_bytes(rec, ctx):
+    """Recovery inter-agent bytes per failure (kB), same window as kappa."""
+    v = _react(rec, 'k_bytes')
+    return None if v is None else v / 1e3
 
 
 @run_metric('t_reinsp', label=r'$T_{\mathrm{reinsp}}$', unit='s', higher_is_better=False,
