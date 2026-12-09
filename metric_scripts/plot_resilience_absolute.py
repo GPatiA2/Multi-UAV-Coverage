@@ -36,12 +36,12 @@ METHODS = ('centralized', 'cbba', 'decentralized', 'oracle')
 SHORT = {'centralized': 'Hyb.', 'cbba': 'CBBA', 'decentralized': 'Auct.', 'oracle': 'Or.'}
 FMT = {'rho': '{:.2f}', 'sigma_H': '{:.3f}', 'dT_oracle': '{:.2f}'}
 # same hues per method as the paper's other figures (plot_comp_efficiency.py ARCH_RAMPS,
-# plot_utilization.py): hybrid teal, auction gold, CBBA purple; oracle grey
+# plot_utilization.py): hybrid teal, auction gold, CBBA purple; oracle dark grey, dashed
 STYLE = {
     'centralized': dict(color='#008080', marker='o', label='Hybrid'),
     'cbba': dict(color='#8855b0', marker='^', label='CBBA'),
     'decentralized': dict(color='#c99a00', marker='s', label='Auction (proposed)'),
-    'oracle': dict(color='#9a9a9a', marker='D', label='Oracle (bound)'),
+    'oracle': dict(color='#4a4a4a', marker='D', label='Oracle (bound)'),
 }
 
 
@@ -182,13 +182,15 @@ def _panel(ax, vals, m, sc, methods):
             ax.fill_between(ns, [y - e for y, e in zip(ys, es)], [y + e for y, e in zip(ys, es)],
                             color=st['color'], alpha=0.18 if main else 0.12, lw=0,
                             zorder=2 if main else 1)
-        ax.plot(ns, ys, color=st['color'], marker=st['marker'], ms=5.5 if main else 4.5,
-                mfc='white' if me == 'oracle' else st['color'], mec=st['color'],
-                lw=2.2 if main else 1.4, ls='--' if me == 'oracle' else '-',
-                zorder=4 if main else 3, label=st['label'])
+        orc = me == 'oracle'
+        ax.plot(ns, ys, color=st['color'], marker=st['marker'], ms=5.5 if main or orc else 4.5,
+                mfc='white' if orc else st['color'], mec=st['color'], mew=1.3 if orc else 1.0,
+                lw=2.2 if main else 1.6 if orc else 1.4, ls=(0, (4, 2)) if orc else '-',
+                zorder=4 if main else 3.5 if orc else 3, label=st['label'])
     ax.set_xticks([2, 3, 4, 5])
     ax.set_xlim(1.8, 5.2)
-    ax.grid(axis='y', color='#ececec', lw=0.6, zorder=0)
+    ax.set_axisbelow(True)
+    ax.grid(axis='y', color='#ececec', lw=0.6)
     ax.spines[['top', 'right']].set_visible(False)
 
 
@@ -219,14 +221,14 @@ def fig_dt_oracle(vals, path: Path):
     fig, axes = plt.subplots(1, 3, figsize=(7.2, 2.3), sharey=True)
     for j, sc in enumerate(scen):
         ax = axes[j]
-        ax.axhline(0, color='#9a9a9a', lw=0.9, ls='--', zorder=1)
+        ax.axhline(0, color=STYLE['oracle']['color'], lw=1.4, ls=(0, (4, 2)), zorder=2.5)
         _panel(ax, vals, 'dT_oracle', sc, ('centralized', 'cbba', 'decentralized'))
         ax.set_title(SCEN_NAME[sc])
         ax.set_xlabel('Fleet size $N$')
         if j == 0:
             ax.set_ylabel(r'$\Delta T_{\mathrm{OR}}$ (lower is better)')
     h, lab = axes[0].get_legend_handles_labels()
-    h.append(plt.Line2D([], [], color='#9a9a9a', ls='--', lw=0.9))
+    h.append(plt.Line2D([], [], color=STYLE['oracle']['color'], ls=(0, (4, 2)), lw=1.4))
     lab.append('Oracle makespan')
     fig.legend(h, lab, loc='upper center', ncol=4, frameon=False, bbox_to_anchor=(0.5, 1.02))
     fig.tight_layout(rect=(0, 0, 1, 0.88))
