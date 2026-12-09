@@ -52,9 +52,11 @@ DRONE_STARTS_DEFAULT = {
     'drone4': (-8.0, -1.0),
 }
 
-# Drone considered to have visited a waypoint when within this radius (m)
-# Mirrors the go_to_threshold used in plot_simulation_goto.py
-VISIT_THRESHOLD = 0.4
+# Drone considered to have visited a waypoint when within this radius (m). Same as
+# utils.waypoint_progress.REACH_DIST, which ends the run (send_mission.py) and drives
+# the progress-triggered failures: with 0.4 m a waypoint passed at 0.4-0.5 m counted
+# as covered by the run but missing in the metrics.
+VISIT_THRESHOLD = 0.5
 
 
 # ---------------------------------------------------------------------------

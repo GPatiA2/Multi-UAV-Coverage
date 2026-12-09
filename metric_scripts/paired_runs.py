@@ -106,6 +106,8 @@ def _dedupe(events: List[tuple], window_s: float = 1.0) -> List[tuple]:
     return out
 
 
+# failure_injector.PANEL_BUSY_DIST: a drone this close to a panel is over it
+PANEL_BUSY_DIST = 0.4
 # as2_msgs/MissionUpdate actions
 _EXECUTE, _PAUSE, _STOP = 0, 3, 5
 # CS_D7.5/analyze_collisions.py: path-lock safety distance and physical radius
@@ -253,7 +255,9 @@ def reinspections(records, t0: float, reinspect: List[dict], anomaly_times: List
             # (hybrid: cheapest insertion at its own position) never leaves it
             at = [min(rr.poses, key=lambda q: abs(q[0] - t0 - t_an)) for rr in records.values()
                   if rr.poses]
-            if any((x - xy[0]) ** 2 + (y - xy[1]) ** 2 <= r2 for _t, x, y, _z in at):
+            # same radius as the simulation's busy-panel rule (failure_injector.py)
+            if any((x - xy[0]) ** 2 + (y - xy[1]) ** 2 <= PANEL_BUSY_DIST ** 2
+                   for _t, x, y, _z in at):
                 excluded = 'drone already over the panel at the anomaly'
         out.append({'waypoint': panel, 'scheduled': ev.get('waypoint'), 'xy': xy,
                     'excluded': excluded,

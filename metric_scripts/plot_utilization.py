@@ -153,11 +153,13 @@ def utilization_over_time(records: dict) -> tuple[list, int]:
 
     visit_times: list[float] = []
     for (wx, wy), (xyz, namespaces) in by_key.items():
-        # Merge all poses from drones that had this waypoint, sorted by time
+        # Any drone's poses, as the run itself counts coverage (send_mission.py): a
+        # waypoint re-allocated after the plan was recorded (e.g. by a re-auction) is
+        # flown by a drone whose plan never listed it.
         pool = sorted(
             (p[0], p[1], p[2])
-            for ns in namespaces
-            for p in records[ns].poses
+            for r in records.values()
+            for p in r.poses
         )
         for t, x, y in pool:
             if (x - wx) ** 2 + (y - wy) ** 2 <= thresh2:

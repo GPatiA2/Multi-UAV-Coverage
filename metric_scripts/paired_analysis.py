@@ -312,7 +312,8 @@ def analyse(records: List[dict], ctx: Ctx, ref: str, others: Optional[List[str]]
                                        'detail': f'makespan {v:.1f} s, robust z = {z:+.1f} '
                                                  f'(cell median {med:.1f} s)'})
             for rep, r in reps.items():
-                cov = r['metrics'].get('utilization')
+                steps = (r.get('bag') or {}).get('steps')
+                cov = steps[-1][1] if steps else r['metrics'].get('utilization')
                 if cov is not None and cov < 0.999 and method != 'norecovery':
                     issues.append({'kind': 'incomplete', 'run': r['run'],
                                    'detail': f'coverage {cov:.3f}'})

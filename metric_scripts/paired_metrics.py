@@ -172,9 +172,10 @@ def makespan(rec, ctx):
 
 @run_metric('coverage', label=r'$C$', higher_is_better=True)
 def coverage(rec, ctx):
-    """Fraction of mission waypoints visited by the end of the run
-    (metrics.yaml `utilization`, i.e. capacity utilization)."""
-    return rec['metrics'].get('utilization')
+    """Fraction of mission waypoints visited by the end of the run, from the bag
+    (current VISIT_THRESHOLD); metrics.yaml `utilization` when there is no bag pass."""
+    steps = (rec.get('bag') or {}).get('steps')
+    return steps[-1][1] if steps else rec['metrics'].get('utilization')
 
 
 @run_metric('msgs', exclude_methods=_NO_GATEWAY, label=r'$M$', unit='msgs', higher_is_better=False, fmt='{:.0f}')
