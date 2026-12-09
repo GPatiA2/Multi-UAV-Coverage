@@ -19,11 +19,12 @@ Outputs (in --out, default results/paired_analysis/):
   paired_stats.csv     one row per (cell, metric, o): n, mean, CI, p, p_holm
   rep_stats.csv        one row per (cell, rep metric): n, mean, CI, median
   table3_paired.tex    Delta [95 % CI] with Holm significance, ref vs each o, for the
-                       resilience metrics (eta, T_react, Delta T, T_reinsp)
+                       resilience metrics (rho, sigma, Delta T_OR)
   table3_absolute.tex  the same metrics, mean +- sd per method (with n)
-  table_rho_sigma_paired.tex, table_comm.tex, table_safety.tex
-                       the same paired table for rho/sigma (legacy), communication,
-                       and separation / lock cost (path-lock ablation)
+  table_latency.tex, table_eta_R_paired.tex, table_comm.tex, table_safety.tex
+                       the same paired table for latencies (T_alloc, T_reinsp, S3's
+                       Delta T_nom), eta / R, communication (kappa), and separation /
+                       lock cost (path-lock ablation)
   delta_ci.pdf / .png  Delta with CI per N, one row per scenario
   data_quality.md      failed / odd runs, schedule mismatches, missing pairs,
                        baselines used
@@ -557,6 +558,7 @@ def plot_delta(stat_rows: List[dict], metrics: List[str], ref: str, path: Path) 
     metrics = [m for m in metrics if any(s['metric'] == m for s in stat_rows)]
     if not scen or not metrics:
         return
+    stat_rows = [s for s in stat_rows if s['metric'] in metrics]
     others = [o for o in METHOD_LABELS if o != ref and any(s['other'] == o for s in stat_rows)]
     fig, axes = plt.subplots(len(scen), len(metrics), squeeze=False, sharex=True,
                              figsize=(2.6 * len(metrics) + 0.6, 1.9 * len(scen) + 0.6))
@@ -565,7 +567,20 @@ def plot_delta(stat_rows: List[dict], metrics: List[str], ref: str, path: Path) 
         for j, m in enumerate(metrics):
             ax = axes[i][j]
             mt = pm.RUN_METRICS[m]
+            cell_rows = [s for s in stat_rows if s['scenario'] == sc and s['metric'] == m]
+            if not cell_rows:  # metric not defined in this scenario
+                ax.text(0.5, 0.5, 'n/a', transform=ax.transAxes, ha='center', va='center',
+                        color='#999999', fontsize=9)
+                ax.set_yticks([])
+                ax.spines[['top', 'right', 'left']].set_visible(False)
+                ax.set_xticks(sorted({s['n'] for s in stat_rows}))
+                if i == len(scen) - 1:
+                    ax.set_xlabel('$N$')
+                continue
             ax.axhline(0, color='#888888', lw=0.8, zorder=0)
+            mags = [abs(s['mean_d']) for s in cell_rows if abs(s['mean_d']) > 0]
+            if mags and max(mags) / min(mags) > 100:  # e.g. kappa: CBBA ~1e3x the rest
+                ax.set_yscale('symlog', linthresh=min(mags))
             for o in others:
                 rows = sorted((s for s in stat_rows if s['scenario'] == sc and s['metric'] == m
                                and s['other'] == o), key=lambda s: s['n'])
@@ -588,7 +603,8 @@ def plot_delta(stat_rows: List[dict], metrics: List[str], ref: str, path: Path) 
             if i == 0:
                 sign = '>0' if mt.higher_is_better else '<0'
                 unit = f' [{mt.unit}]' if mt.unit else ''
-                ax.set_title(f'Δ{mt.label}{unit}\n({sign}: {METHOD_LABELS.get(ref, ref)} better)',
+                delta = '' if '\\Delta' in mt.label else 'Δ'
+                ax.set_title(f'{delta}{mt.label}{unit}\n({sign}: {METHOD_LABELS.get(ref, ref)} better)',
                              fontsize=9)
             if j == 0:
                 ax.set_ylabel(sc, fontsize=10)
@@ -664,18 +680,21 @@ def main() -> None:
                     help='extra campaign dirs with no-failure runs (S0) for rho/sigma')
     ap.add_argument('--legacy-baseline', type=Path, default=DEFAULT_LEGACY,
                     help='fallback no-failure curves (utilization_curves_all.json)')
-    ap.add_argument('--baseline-scope', choices=['per_method', 'common'], default='per_method')
+    ap.add_argument('--baseline-scope', choices=['per_method', 'common'], default='common',
+                    help='common (default, Guille 2026-12-09): one nominal per N, the reference '
+                         "method's, for every method; per_method: each method's own nominal")
     ap.add_argument('--ref', default='decentralized')
     ap.add_argument('--others', nargs='*', default=None, help='methods to compare (default all)')
     ap.add_argument('--metrics', nargs='*', default=None, help='run metrics (default all)')
     ap.add_argument('--table-metrics', nargs='*',
-                    default=['dT_oracle', 't_alloc', 't_reinsp', 'dT_nominal'])
-    ap.add_argument('--legacy-metrics', nargs='*', default=['rho', 'sigma'])
+                    default=['rho', 'sigma', 'dT_oracle'])
+    ap.add_argument('--latency-metrics', nargs='*', default=['t_alloc', 't_reinsp', 'dT_nominal'])
+    ap.add_argument('--legacy-metrics', nargs='*', default=['eta', 'loss_R'])
     ap.add_argument('--comm-metrics', nargs='*', default=['kappa', 'k_bytes', 'msgs', 'kbytes', 'lock_wait'])
     ap.add_argument('--safety-metrics', nargs='*', default=['d_min', 't_below_safety',
                                                               'lock_wait'])
-    ap.add_argument('--figure-metrics', nargs='*', default=['dT_oracle', 't_alloc', 't_reinsp',
-                                                              'kappa'])
+    ap.add_argument('--figure-metrics', nargs='*', default=['rho', 'sigma', 'dT_oracle',
+                                                              't_reinsp'])
     ap.add_argument('--metrics-module', nargs='*', type=Path, default=[],
                     help='extra .py files registering metrics (see paired_metrics.py)')
     ap.add_argument('--holm-family', choices=['metric', 'scenario'], default='metric',
@@ -719,7 +738,9 @@ def main() -> None:
     def sel(names):
         return [m for m in names if m in metrics]
     tables = [('table3_paired.tex', args.table_metrics, cap, 'tab:resilience_paired'),
-              ('table_rho_sigma_paired.tex', args.legacy_metrics, cap, 'tab:rho_sigma_paired'),
+              ('table_latency.tex', args.latency_metrics,
+               cap.replace('Paired differences', 'Latencies: paired differences'), 'tab:latency_paired'),
+              ('table_eta_R_paired.tex', args.legacy_metrics, cap, 'tab:eta_R_paired'),
               ('table_comm.tex', args.comm_metrics,
                cap.replace('Paired differences', 'Communication cost: paired differences'),
                'tab:comm_paired'),
