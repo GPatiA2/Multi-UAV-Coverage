@@ -35,11 +35,12 @@ COMPARE = (('centralized', 'Hybrid~\\cite{MarcoPaper}'), ('cbba', 'CBBA'), ('ora
 METHODS = ('centralized', 'cbba', 'decentralized', 'oracle')
 SHORT = {'centralized': 'Hyb.', 'cbba': 'CBBA', 'decentralized': 'Auct.', 'oracle': 'Or.'}
 FMT = {'rho': '{:.2f}', 'sigma_H': '{:.3f}', 'dT_oracle': '{:.2f}'}
-# dataviz reference palette (light), fixed per method
+# same hues per method as the paper's other figures (plot_comp_efficiency.py ARCH_RAMPS,
+# plot_utilization.py): hybrid teal, auction gold, CBBA purple; oracle grey
 STYLE = {
-    'centralized': dict(color='#2a78d6', marker='o', label='Hybrid'),
-    'cbba': dict(color='#eb6834', marker='^', label='CBBA'),
-    'decentralized': dict(color='#1baf7a', marker='s', label='Auction (proposed)'),
+    'centralized': dict(color='#008080', marker='o', label='Hybrid'),
+    'cbba': dict(color='#8855b0', marker='^', label='CBBA'),
+    'decentralized': dict(color='#c99a00', marker='s', label='Auction (proposed)'),
     'oracle': dict(color='#9a9a9a', marker='D', label='Oracle (bound)'),
 }
 
