@@ -263,13 +263,33 @@ def post_failure_window(rec: dict, ctx) -> Optional[float]:
     return None if t is None or tf is None else t - tf
 
 
+SIGMA_H_FACTOR = 2.0
+_NOMINAL_METHODS = ('centralized', 'decentralized', 'cbba')
+
+
+def sigma_h_horizon(rec, ctx) -> Optional[float]:
+    """Fixed horizon for sigma_H, independent of the run being scored:
+    2 x the same-rep oracle makespan (S1, S2, S4); in S3, which has no oracle,
+    2 x the slowest S0 nominal makespan for that N.  The factor 2 leaves every
+    run that completes inside H (the slowest reaches 1.66 x T_OR and
+    1.13 x the slowest nominal)."""
+    orc = ctx.peer(rec, 'oracle')
+    if orc is not None:
+        t = adjusted_makespan(orc, ctx)
+        return None if t is None else SIGMA_H_FACTOR * t
+    if rec['scenario'] in _DRONE_FAILURE:
+        return None  # oracle run missing: leave the rep out rather than mix horizons
+    noms = [b['makespan'] for b in (ctx.baseline(rec, method=m) for m in _NOMINAL_METHODS) if b]
+    return SIGMA_H_FACTOR * max(noms) if noms else None
+
+
 @run_metric('sigma_H', label=r'$\sigma_H$')
 def sigma_H(rec, ctx):
-    """Mean coverage over a common per-rep horizon, sigma_H = (1/H) int_0^H Q(t) dt,
-    H = latest end of any method in the rep (no-recovery included).  Every run
-    holds its final coverage until H, so a run that stops with work uncovered
-    (no-recovery) keeps paying for it; no nominal needed."""
-    steps, h = adjusted_steps(rec, ctx), ctx.rep_end(rec)
+    """Mean coverage over a fixed horizon, sigma_H = (1/H) int_0^H Q(t) dt, with
+    H = sigma_h_horizon (2 x oracle makespan, or 2 x the slowest S0 nominal
+    in S3).  Every run holds its final coverage until H, so a run that
+    stops with work uncovered (no-recovery) keeps paying for it."""
+    steps, h = adjusted_steps(rec, ctx), sigma_h_horizon(rec, ctx)
     if not steps or not h:
         return None
     return auc_at(steps, h) / h

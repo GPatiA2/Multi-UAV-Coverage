@@ -19,11 +19,11 @@ Outputs (in --out, default results/paired_analysis/):
   paired_stats.csv     one row per (cell, metric, o): n, mean, CI, p, p_holm
   rep_stats.csv        one row per (cell, rep metric): n, mean, CI, median
   table3_paired.tex    Delta [95 % CI] with Holm significance, ref vs each o, for the
-                       resilience metrics (rho, sigma, Delta T_OR)
+                       resilience metrics (rho, sigma_H, Delta T_OR)
   table3_absolute.tex  the same metrics, mean +- sd per method (with n)
-  table_latency.tex, table_eta_R_paired.tex, table_comm.tex, table_safety.tex
+  table_latency.tex, table_secondary_paired.tex, table_comm.tex, table_safety.tex
                        the same paired table for latencies (T_alloc, T_reinsp, S3's
-                       Delta T_nom), eta / R, communication (kappa), and separation /
+                       Delta T_nom), sigma / eta / R, communication (kappa), and separation /
                        lock cost (path-lock ablation)
   delta_ci.pdf / .png  Delta with CI per N, one row per scenario
   data_quality.md      failed / odd runs, schedule mismatches, missing pairs,
@@ -134,8 +134,10 @@ class Baselines:
         return {'makespan': t_nom, 'auc': auc, 'n': len(runs), 'source': source,
                 'n_wps': sorted({x['n_wps'] for x in runs})}
 
-    def __call__(self, rec: dict, common: bool = False) -> Optional[dict]:
-        method = self.ref if (common or self.scope == 'common') else rec['method']
+    def __call__(self, rec: dict, common: bool = False,
+                 method: Optional[str] = None) -> Optional[dict]:
+        """Nominal for rec; `method` asks for that method's own nominal."""
+        method = method or (self.ref if (common or self.scope == 'common') else rec['method'])
         method = BASELINE_ALIAS.get(method, method)
         key = (rec['scenario'], rec['n'], rec['method'] if method == rec['method']
                or BASELINE_ALIAS.get(rec['method']) == method else f'{rec["method"]}->{method}')
@@ -349,6 +351,12 @@ def analyse(records: List[dict], ctx: Ctx, ref: str, others: Optional[List[str]]
                         issues.append({'kind': 'reinspect', 'run': r['run'],
                                        'detail': f'{e.get("waypoint")}: anomaly at '
                                                  f'{e.get("t_anomaly")} s, re-visit not found'})
+                h = pm.sigma_h_horizon(r, ctx)
+                t_end = pm.adjusted_makespan(r, ctx)
+                if h and t_end and t_end > h and method != 'norecovery':
+                    issues.append({'kind': 'horizon', 'run': r['run'],
+                                   'detail': f'ends at {t_end:.1f} s, after the sigma_H horizon '
+                                             f'{h:.1f} s (coverage past H not counted)'})
                 nf = len(r['bag'].get('kb_failures') or [])
                 if method != 'centralized' and nf < len(r['failure']):
                     issues.append({'kind': 'event', 'run': r['run'],
@@ -664,6 +672,7 @@ def quality_report(records: List[dict], res: dict, baselines: Baselines, args) -
               'incomplete': 'Incomplete coverage', 'comm': 'Communication not recorded',
               'oracle': 'Oracle solve time missing', 'event': 'Scheduled events not seen in bag',
               'reinspect': 'Re-inspections not re-visited',
+              'horizon': 'Runs ending after the sigma_H horizon',
               'reinspect_excluded': 'Re-inspections excluded from T_reinsp (reason given)'}
     for kind, title in titles.items():
         lines += ['', f'## {title}', '']
@@ -698,13 +707,13 @@ def main() -> None:
     ap.add_argument('--others', nargs='*', default=None, help='methods to compare (default all)')
     ap.add_argument('--metrics', nargs='*', default=None, help='run metrics (default all)')
     ap.add_argument('--table-metrics', nargs='*',
-                    default=['rho', 'sigma', 'sigma_H', 'dT_oracle'])
+                    default=['rho', 'sigma_H', 'dT_oracle'])
     ap.add_argument('--latency-metrics', nargs='*', default=['t_alloc', 't_reinsp', 'dT_nominal'])
-    ap.add_argument('--legacy-metrics', nargs='*', default=['eta', 'loss_R'])
+    ap.add_argument('--legacy-metrics', nargs='*', default=['sigma', 'eta', 'loss_R'])
     ap.add_argument('--comm-metrics', nargs='*', default=['kappa', 'k_bytes', 'msgs', 'kbytes', 'lock_wait'])
     ap.add_argument('--safety-metrics', nargs='*', default=['d_min', 't_below_safety',
                                                               'lock_wait'])
-    ap.add_argument('--figure-metrics', nargs='*', default=['rho', 'sigma', 'dT_oracle',
+    ap.add_argument('--figure-metrics', nargs='*', default=['rho', 'sigma_H', 'dT_oracle',
                                                               't_reinsp'])
     ap.add_argument('--metrics-module', nargs='*', type=Path, default=[],
                     help='extra .py files registering metrics (see paired_metrics.py)')
@@ -751,7 +760,7 @@ def main() -> None:
     tables = [('table3_paired.tex', args.table_metrics, cap, 'tab:resilience_paired'),
               ('table_latency.tex', args.latency_metrics,
                cap.replace('Paired differences', 'Latencies: paired differences'), 'tab:latency_paired'),
-              ('table_eta_R_paired.tex', args.legacy_metrics, cap, 'tab:eta_R_paired'),
+              ('table_secondary_paired.tex', args.legacy_metrics, cap, 'tab:secondary_paired'),
               ('table_comm.tex', args.comm_metrics,
                cap.replace('Paired differences', 'Communication cost: paired differences'),
                'tab:comm_paired'),
