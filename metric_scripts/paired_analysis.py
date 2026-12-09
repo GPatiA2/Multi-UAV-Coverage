@@ -254,6 +254,13 @@ def usable(rec: dict) -> Optional[str]:
         return f'bag unreadable: {rec["bag_error"]}'
     if not rec.get('bag'):
         return 'no bag curve'
+    fired = rec['bag'].get('fail_times')
+    if fired is not None and len(fired) < len(rec.get('failure') or []):
+        # e.g. S2 no-recovery: the injector waits for a recovery EXECUTE before the
+        # second failure, which no-recovery never sends, so the run does not match
+        # its schedule and cannot be paired
+        return (f'{len(rec["failure"])} failures scheduled, only {len(fired)} injected '
+                '(the run does not follow its schedule)')
     return None
 
 
@@ -717,6 +724,8 @@ def main() -> None:
                                                               't_reinsp'])
     ap.add_argument('--metrics-module', nargs='*', type=Path, default=[],
                     help='extra .py files registering metrics (see paired_metrics.py)')
+    ap.add_argument('--main-exclude', nargs='*', default=['norecovery'],
+                    help='methods left out of Table 3 and the delta figure (kept elsewhere)')
     ap.add_argument('--holm-family', choices=['metric', 'scenario'], default='metric',
                     help="Holm family: all cells of a (metric, comparison) [default], "
                          "or per scenario as well")
@@ -757,8 +766,7 @@ def main() -> None:
            'other method.')
     def sel(names):
         return [m for m in names if m in metrics]
-    tables = [('table3_paired.tex', args.table_metrics, cap, 'tab:resilience_paired'),
-              ('table_latency.tex', args.latency_metrics,
+    tables = [('table_latency.tex', args.latency_metrics,
                cap.replace('Paired differences', 'Latencies: paired differences'), 'tab:latency_paired'),
               ('table_secondary_paired.tex', args.legacy_metrics, cap, 'tab:secondary_paired'),
               ('table_comm.tex', args.comm_metrics,
@@ -770,10 +778,16 @@ def main() -> None:
     for fname, names, caption, label in tables:
         (out / fname).write_text(latex_paired(res['stat_rows'], sel(names), args.ref,
                                               caption, label))
+    # main outputs (Table 3, its absolute twin, the figure) leave out the methods the
+    # paper does not describe; the secondary tables and CSVs keep every method
+    main_stats = [r for r in res['stat_rows'] if r['other'] not in args.main_exclude]
+    main_runs = [r for r in res['run_rows'] if r['method'] not in args.main_exclude]
+    (out / 'table3_paired.tex').write_text(latex_paired(
+        main_stats, sel(args.table_metrics), args.ref, cap, 'tab:resilience_paired'))
     (out / 'table3_absolute.tex').write_text(latex_absolute(
-        res['run_rows'], sel(args.table_metrics),
+        main_runs, sel(args.table_metrics),
         r'Resilience metrics, mean $\pm$ sd (number of runs).', 'tab:resilience_all'))
-    plot_delta(res['stat_rows'], [m for m in args.figure_metrics if m in metrics], args.ref,
+    plot_delta(main_stats, [m for m in args.figure_metrics if m in metrics], args.ref,
                out / 'delta_ci')
     (out / 'data_quality.md').write_text(quality_report(records, res, baselines, args))
 
