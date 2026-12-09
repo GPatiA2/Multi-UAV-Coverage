@@ -10,7 +10,7 @@ paired_analysis.py output directory.
                           dagger the method is better than the auction.
   table3_summary.tex      win / tie / loss counts of the auction per comparison and metric
   fig_rho_sigma.pdf/png   rho (top) and sigma_H (bottom) against N, one panel per scenario,
-                          one line per method, mean +- 95 % t interval
+                          one line per method (mean) with a shaded 95 % t band
   fig_dt_oracle.pdf/png   Delta T_OR against N for S1, S2, S4 (S3 has no oracle)
 
 Usage: python3 metric_scripts/plot_resilience_absolute.py results/paired_analysis_v2_common [--out DIR]
@@ -35,14 +35,13 @@ COMPARE = (('centralized', 'Hybrid~\\cite{MarcoPaper}'), ('cbba', 'CBBA'), ('ora
 METHODS = ('centralized', 'cbba', 'decentralized', 'oracle')
 SHORT = {'centralized': 'Hyb.', 'cbba': 'CBBA', 'decentralized': 'Auct.', 'oracle': 'Or.'}
 FMT = {'rho': '{:.2f}', 'sigma_H': '{:.3f}', 'dT_oracle': '{:.2f}'}
-# dataviz reference palette (light), fixed per method; the auction is the reference line
+# dataviz reference palette (light), fixed per method
 STYLE = {
     'centralized': dict(color='#2a78d6', marker='o', label='Hybrid'),
     'cbba': dict(color='#eb6834', marker='^', label='CBBA'),
-    'decentralized': dict(color='#1a1a1a', marker='s', label='Auction (proposed)'),
+    'decentralized': dict(color='#1baf7a', marker='s', label='Auction (proposed)'),
     'oracle': dict(color='#9a9a9a', marker='D', label='Oracle (bound)'),
 }
-DODGE = {'centralized': -0.12, 'cbba': -0.04, 'decentralized': 0.04, 'oracle': 0.12}
 
 
 def t_ci(xs):
@@ -170,6 +169,7 @@ def _setup():
 
 
 def _panel(ax, vals, m, sc, methods):
+    """One line per method with a shaded 95 % confidence band."""
     for me in methods:
         ns = sorted(n for (mm, s, mth, n) in vals if mm == m and s == sc and mth == me)
         if not ns:
@@ -177,14 +177,17 @@ def _panel(ax, vals, m, sc, methods):
         ys, es = zip(*(t_ci(vals[(m, sc, me, n)]) for n in ns))
         st = STYLE[me]
         main = me == 'decentralized'
-        ax.errorbar([n + DODGE[me] for n in ns], ys, yerr=es, color=st['color'],
-                    marker=st['marker'], ms=5 if main else 4,
-                    mfc='white' if me == 'oracle' else st['color'],
-                    lw=2.0 if main else 1.2, ls='--' if me == 'oracle' else '-',
-                    elinewidth=1.0, capsize=0, zorder=4 if main else 3, label=st['label'])
+        if me != 'oracle':
+            ax.fill_between(ns, [y - e for y, e in zip(ys, es)], [y + e for y, e in zip(ys, es)],
+                            color=st['color'], alpha=0.18 if main else 0.12, lw=0,
+                            zorder=2 if main else 1)
+        ax.plot(ns, ys, color=st['color'], marker=st['marker'], ms=5.5 if main else 4.5,
+                mfc='white' if me == 'oracle' else st['color'], mec=st['color'],
+                lw=2.2 if main else 1.4, ls='--' if me == 'oracle' else '-',
+                zorder=4 if main else 3, label=st['label'])
     ax.set_xticks([2, 3, 4, 5])
-    ax.set_xlim(1.6, 5.4)
-    ax.grid(axis='y', color='#e8e8e8', lw=0.6, zorder=0)
+    ax.set_xlim(1.8, 5.2)
+    ax.grid(axis='y', color='#ececec', lw=0.6, zorder=0)
     ax.spines[['top', 'right']].set_visible(False)
 
 
