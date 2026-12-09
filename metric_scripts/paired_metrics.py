@@ -141,7 +141,9 @@ _DRONE_FAILURE = ['S1', 'S2', 'S4']
 # Per-run metrics
 # ---------------------------------------------------------------------------
 
-@run_metric('rho', label=r'$\rho$')
+# no-recovery ends early with the failed drone's share uncovered: rho, which
+# only sees the makespan, would rate it as the most resilient (Guille 2026-12-09)
+@run_metric('rho', label=r'$\rho$', exclude_methods=['norecovery'])
 def rho(rec, ctx):
     """Time-based resilience, rho = exp(-(T - T_nom) / T_nom) (Feng et al. 2022),
     T_nom = mean nominal makespan of the run's (n, method); oracle solve time
