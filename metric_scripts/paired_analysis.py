@@ -160,6 +160,8 @@ class Ctx:
     # filled by analyse(): (scenario, n) -> method -> rep -> record, and H_r
     cells: Dict[tuple, Dict[str, Dict[int, dict]]] = field(default_factory=dict)
     horizons: Dict[tuple, float] = field(default_factory=dict)
+    # (scenario, n, rep) -> latest end (adjusted makespan) of any method, no-recovery included
+    rep_ends: Dict[tuple, float] = field(default_factory=dict)
 
     def common(self) -> 'Ctx':
         """Same context with the reference method's nominal for every run."""
@@ -171,6 +173,9 @@ class Ctx:
         if other is None or schedule_key(other) != schedule_key(rec):
             return None
         return other
+
+    def rep_end(self, rec: dict) -> Optional[float]:
+        return self.rep_ends.get((rec['scenario'], rec['n'], rec['rep']))
 
     def horizon(self, rec: dict) -> Optional[float]:
         return self.horizons.get((rec['scenario'], rec['n'], rec['rep']))
@@ -275,6 +280,11 @@ def analyse(records: List[dict], ctx: Ctx, ref: str, others: Optional[List[str]]
     ctx.cells = cells
     for cell, by_method in cells.items():
         for method, reps in by_method.items():
+            for rep, r in reps.items():
+                t = pm.adjusted_makespan(r, ctx)
+                if t is not None:
+                    key = cell + (rep,)
+                    ctx.rep_ends[key] = max(ctx.rep_ends.get(key, t), t)
             if method == 'norecovery':
                 continue
             for rep, r in reps.items():
@@ -688,7 +698,7 @@ def main() -> None:
     ap.add_argument('--others', nargs='*', default=None, help='methods to compare (default all)')
     ap.add_argument('--metrics', nargs='*', default=None, help='run metrics (default all)')
     ap.add_argument('--table-metrics', nargs='*',
-                    default=['rho', 'sigma', 'dT_oracle'])
+                    default=['rho', 'sigma', 'sigma_H', 'dT_oracle'])
     ap.add_argument('--latency-metrics', nargs='*', default=['t_alloc', 't_reinsp', 'dT_nominal'])
     ap.add_argument('--legacy-metrics', nargs='*', default=['eta', 'loss_R'])
     ap.add_argument('--comm-metrics', nargs='*', default=['kappa', 'k_bytes', 'msgs', 'kbytes', 'lock_wait'])

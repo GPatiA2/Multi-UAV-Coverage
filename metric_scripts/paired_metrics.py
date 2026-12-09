@@ -263,6 +263,29 @@ def post_failure_window(rec: dict, ctx) -> Optional[float]:
     return None if t is None or tf is None else t - tf
 
 
+@run_metric('sigma_H', label=r'$\sigma_H$')
+def sigma_H(rec, ctx):
+    """Mean coverage over a common per-rep horizon, sigma_H = (1/H) int_0^H Q(t) dt,
+    H = latest end of any method in the rep (no-recovery included).  Every run
+    holds its final coverage until H, so a run that stops with work uncovered
+    (no-recovery) keeps paying for it; no nominal needed."""
+    steps, h = adjusted_steps(rec, ctx), ctx.rep_end(rec)
+    if not steps or not h:
+        return None
+    return auc_at(steps, h) / h
+
+
+@run_metric('sigma_Hf', label=r'$\sigma_H^{f}$', scenarios=_DRONE_FAILURE)
+def sigma_Hf(rec, ctx):
+    """sigma_H over the post-failure window only: (1/(H - t_f)) int_{t_f}^H Q(t) dt,
+    with the run's own failure instant; the pre-failure part, almost equal for
+    every method, no longer dilutes the difference."""
+    steps, h, tf = adjusted_steps(rec, ctx), ctx.rep_end(rec), t_fail(rec)
+    if not steps or not h or tf is None or h <= tf:
+        return None
+    return (auc_at(steps, h) - auc_at(steps, tf)) / (h - tf)
+
+
 @run_metric('loss_R', label=r'$\mathcal{R}$', unit='s', higher_is_better=False, fmt='{:.1f}',
             scenarios=_DRONE_FAILURE)
 def loss_R(rec, ctx):
