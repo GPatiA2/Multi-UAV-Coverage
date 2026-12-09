@@ -546,6 +546,8 @@ def latex_absolute(run_rows: List[dict], metrics: List[str], caption: str, label
 # categorical slots 1-4 of the dataviz reference palette (light), fixed per method
 _COLORS = {'centralized': '#2a78d6', 'cbba': '#eb6834', 'oracle': '#1baf7a',
            'norecovery': '#eda100', 'nolock': '#e87ba4'}
+# comparisons that differ by orders of magnitude get a symlog axis
+_LOG_METRICS = ('kappa', 'k_bytes', 'msgs', 'kbytes')
 _MARKERS = {'centralized': 'o', 'cbba': 's', 'oracle': '^', 'norecovery': 'v', 'nolock': 'D'}
 
 
@@ -568,6 +570,12 @@ def plot_delta(stat_rows: List[dict], metrics: List[str], ref: str, path: Path) 
             ax = axes[i][j]
             mt = pm.RUN_METRICS[m]
             cell_rows = [s for s in stat_rows if s['scenario'] == sc and s['metric'] == m]
+            if i == 0:
+                sign = '>0' if mt.higher_is_better else '<0'
+                unit = f' [{mt.unit}]' if mt.unit else ''
+                delta = '' if '\\Delta' in mt.label else 'Δ'
+                ax.set_title(f'{delta}{mt.label}{unit}\n({sign}: {METHOD_LABELS.get(ref, ref)} better)',
+                             fontsize=9)
             if not cell_rows:  # metric not defined in this scenario
                 ax.text(0.5, 0.5, 'n/a', transform=ax.transAxes, ha='center', va='center',
                         color='#999999', fontsize=9)
@@ -579,11 +587,10 @@ def plot_delta(stat_rows: List[dict], metrics: List[str], ref: str, path: Path) 
                 continue
             ax.axhline(0, color='#888888', lw=0.8, zorder=0)
             mags = [abs(s['mean_d']) for s in cell_rows if abs(s['mean_d']) > 0]
-            if mags and max(mags) / min(mags) > 100:  # e.g. kappa: CBBA ~1e3x the rest
-                ax.set_yscale('symlog', linthresh=min(mags))
+            if m in _LOG_METRICS and mags and max(mags) / min(mags) > 100:
+                ax.set_yscale('symlog', linthresh=min(mags))  # CBBA's kappa ~1e3x the rest
             for o in others:
-                rows = sorted((s for s in stat_rows if s['scenario'] == sc and s['metric'] == m
-                               and s['other'] == o), key=lambda s: s['n'])
+                rows = sorted((s for s in cell_rows if s['other'] == o), key=lambda s: s['n'])
                 if not rows:
                     continue
                 x = [s['n'] + off[o] for s in rows]
@@ -600,12 +607,6 @@ def plot_delta(stat_rows: List[dict], metrics: List[str], ref: str, path: Path) 
             ax.set_xticks(sorted({s['n'] for s in stat_rows}))
             ax.grid(axis='y', color='#e5e5e5', lw=0.6)
             ax.spines[['top', 'right']].set_visible(False)
-            if i == 0:
-                sign = '>0' if mt.higher_is_better else '<0'
-                unit = f' [{mt.unit}]' if mt.unit else ''
-                delta = '' if '\\Delta' in mt.label else 'Δ'
-                ax.set_title(f'{delta}{mt.label}{unit}\n({sign}: {METHOD_LABELS.get(ref, ref)} better)',
-                             fontsize=9)
             if j == 0:
                 ax.set_ylabel(sc, fontsize=10)
             if i == len(scen) - 1:
