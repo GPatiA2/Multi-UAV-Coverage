@@ -52,6 +52,7 @@ import os
 import sys
 import threading
 import time
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -173,7 +174,8 @@ class MissionSender(Node):
                  mission_id: int = 0, use_sim_time: bool = False, no_panels: bool = False,
                  panel_orientation: float = 90.0,
                  arena_size_x: float = 30.0, arena_size_y: float = 30.0,
-                 stall_timeout: float = 0.0):
+                 stall_timeout: float = 0.0, initial_routes: dict | None = None,
+                 takeoff_height: float = 2.0):
         super().__init__('mission_sender')
         self.set_parameters([
             rclpy.parameter.Parameter(
@@ -209,6 +211,10 @@ class MissionSender(Node):
             drone: self.create_publisher(MissionUpdate, f'/{drone}/mission_update', 10)
             for drone in plans
         }
+        self._initial_routes = initial_routes
+        self._takeoff_height = takeoff_height
+        self._kb_pubs = ({d: self.create_publisher(String, f'/{d}/kb/add_fact', 200)
+                          for d in drone_names} if initial_routes else {})
 
     def _on_pose(self, msg, drone: str = ''):
         if self._progress_tracker is None:
@@ -258,6 +264,36 @@ class MissionSender(Node):
                 if p[0] not in self._seen_anomalies:
                     self._seen_anomalies.add(p[0])
                     self._pending_reinsp[p[0]] = set()  # drones seen away from it since
+
+    def _assign_initial_routes(self) -> None:
+        """Write the precomputed routes to each drone's KB as a finished allocation
+        (assignedTo, coordinates and the oracle's pathRank, so on_auction_completed
+        follows the route as given), wait for takeoff, then trigger it."""
+        from geometry_msgs.msg import PoseStamped
+        from rclpy.qos import qos_profile_sensor_data
+        # = ORACLE_RANK_PREFIX in config/kb_handlers_reauction_colaware.py, whose
+        # on_auction_completed follows ranks with this prefix in 'oracle' mode
+        ORACLE_RANK_PREFIX = '999999'
+        pts = self._initial_routes['points']
+        for d, route in self._initial_routes['routes'].items():
+            lines = []
+            for k, wp in enumerate(route):
+                lines += [f'{wp} assignedTo {d}', f'{wp} xCoord "{pts[wp][0]:.6f}"',
+                          f'{wp} yCoord "{pts[wp][1]:.6f}"',
+                          f'{wp} pathRank "{ORACLE_RANK_PREFIX}{0:06d}{k:06d}"']
+            self._kb_pubs[d].publish(String(data='\n'.join(lines)))
+            print(f'[{d}] initial route: {len(route)} waypoints')
+        z = {d: float('nan') for d in self._drone_names}
+        for d in self._drone_names:
+            self.create_subscription(
+                PoseStamped, f'/{d}/self_localization/pose',
+                lambda m, _d=d: z.__setitem__(_d, m.pose.position.z), qos_profile_sensor_data)
+        deadline = time.time() + 60.0
+        while time.time() < deadline and not all(v >= self._takeoff_height - 0.3 for v in z.values()):
+            rclpy.spin_once(self, timeout_sec=0.1)
+        for d in self._drone_names:
+            self._kb_pubs[d].publish(String(data=f'{d} auctionStatus completed'))
+        print('[send_mission] initial routes assigned, auctionStatus completed published')
 
     def run(self) -> bool:
         from geometry_msgs.msg import PoseStamped
@@ -314,6 +350,9 @@ class MissionSender(Node):
                 f'[{drone_id}] sent: {[step["behavior"] for step in plan]}'
             )
 
+        if self._initial_routes:
+            self._assign_initial_routes()
+
         if not self._no_panels:
             print('[send_mission] monitoring poses for waypoint completion...')
             while not self._done_event.is_set():
@@ -342,6 +381,9 @@ def main() -> int:
                         help='Verbose drone interface output')
     parser.add_argument('--no-panels', action='store_true',
                         help='Skip publishing solar panel markers to the AR overlay')
+    parser.add_argument('--initial-routes', type=Path, default=None,
+                        help='JSON from oracle/precompute_initial_routes.py: skip the initial '
+                             'auction and give each drone these routes, in this order')
     parser.add_argument('--stall-timeout', type=float, default=0.0,
                         help='Finish when no new waypoint is visited for this many seconds '
                              '(0 = wait for full coverage; used by no-recovery runs)')
@@ -365,13 +407,21 @@ def main() -> int:
 
     panel_orientation, arena_size_x, arena_size_y = extract_panel_params(payload)
 
-    plans = build_auction_mission(uav_names, takeoff_height, waypoints)
+    routes = json.loads(args.initial_routes.read_text()) if args.initial_routes else None
+    if routes is None:
+        plans = build_auction_mission(uav_names, takeoff_height, waypoints)
+    else:
+        print(f'[plan] initial routes from {args.initial_routes} '
+              f'(max route {routes["max_route_m"]:.1f} m), no initial auction')
+        plans = {n: [{'behavior': 'takeoff', 'args': {'height': takeoff_height, 'speed': 1.0}}]
+                 for n in uav_names}
 
     node = MissionSender(plans, waypoints, drone_names=uav_names, mission_id=0,
                          use_sim_time=args.use_sim_time, no_panels=args.no_panels,
                          panel_orientation=panel_orientation,
                          arena_size_x=arena_size_x, arena_size_y=arena_size_y,
-                         stall_timeout=args.stall_timeout)
+                         stall_timeout=args.stall_timeout,
+                         initial_routes=routes, takeoff_height=takeoff_height)
     try:
         ok = node.run()
     finally:

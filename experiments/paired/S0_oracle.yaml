@@ -1,0 +1,13 @@
+# Nominal (S0) oracle runs: one per N on the S1-S4 mission, no failure schedule. The
+# initial allocation is the oracle's own OR-Tools min-max plan (precomputed with
+# oracle/precompute_initial_routes.py into experiments/paired/oracle_s0_routes/),
+# not the auction's. Results go next to the other S0 runs (campaign_S0_nominal).
+runs:
+- name: S0_nominal
+  world_dir: config/exp_config/FailRun
+  mission_dir: missions/FailRun
+  modes:
+  - oracle
+  mode_suffix: true
+  times: 1
+  initial_routes_dir: experiments/paired/oracle_s0_routes

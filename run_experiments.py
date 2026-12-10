@@ -106,6 +106,9 @@ class SimConfig:
     # 1-based index of the first repetition (rep r of `times` uses rep + r); selects
     # the schedule row. Only set explicitly when relaunching a failed run.
     rep: int = 1
+    # JSON from oracle/precompute_initial_routes.py: send_mission.py starts from these
+    # routes instead of an initial auction (S0 oracle runs)
+    initial_routes: Optional[Path] = None
 
 
 DEFAULT_CONFIG_FILE = SCRIPT_DIR / 'experiments.yaml'
@@ -207,6 +210,8 @@ def _expand_entry(entry: dict) -> List[SimConfig]:
                 failure_schedule=(Path(entry['failure_schedule'])
                                   if entry.get('failure_schedule') else None),
                 rep=int(entry.get('rep', 1)),
+                initial_routes=(Path(entry['initial_routes_dir']) / f'{mf.stem}.json'
+                                if entry.get('initial_routes_dir') else None),
             ))
     return configs
 
@@ -792,6 +797,8 @@ def run_mission_only(config: SimConfig, results_root: Path,
         cmd += ['--use-powell', '--no-return-cost']
     elif config.mode == 'norecovery':
         cmd += ['--stall-timeout', '20']
+    if config.initial_routes:
+        cmd += ['--initial-routes', str(config.initial_routes)]
     try:
         rc = subprocess.run(cmd, cwd=SCRIPT_DIR, timeout=timeout).returncode
         if fi_config_path:
@@ -894,6 +901,8 @@ def run_one(config: SimConfig, results_root: Path, stack_wait: float,
         cmd += ['--use-powell', '--no-return-cost']
     elif config.mode == 'norecovery':
         cmd += ['--stall-timeout', '20']
+    if config.initial_routes:
+        cmd += ['--initial-routes', str(config.initial_routes)]
     timed_out = False
     rc = 0
     try:
