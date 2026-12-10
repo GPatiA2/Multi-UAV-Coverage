@@ -177,7 +177,9 @@ def _expand_entry(entry: dict) -> List[SimConfig]:
     world_dir = entry.get('world_dir')
 
     modes = entry.get('modes') or [entry.get('mode', 'centralized')]
-    multi_modes = len(modes) > 1
+    # mode_suffix: keep the _<mode> suffix with a single mode, so a rerun of one method
+    # writes to the same run names as the original multi-mode campaign
+    multi_modes = len(modes) > 1 or bool(entry.get('mode_suffix'))
 
     configs = []
     for mf in mission_files:
@@ -787,7 +789,7 @@ def run_mission_only(config: SimConfig, results_root: Path,
     _phase('mission')
     cmd = ['python3', str(SCRIPT_DIR / script), tmp_path, '--use-sim-time']
     if config.mode == 'centralized':
-        cmd.append('--use-powell')
+        cmd += ['--use-powell', '--no-return-cost']
     elif config.mode == 'norecovery':
         cmd += ['--stall-timeout', '20']
     try:
@@ -889,7 +891,7 @@ def run_one(config: SimConfig, results_root: Path, stack_wait: float,
     _phase('mission')
     cmd = ['python3', str(SCRIPT_DIR / script), tmp_mission_path, '--use-sim-time']
     if config.mode == 'centralized':
-        cmd.append('--use-powell')
+        cmd += ['--use-powell', '--no-return-cost']
     elif config.mode == 'norecovery':
         cmd += ['--stall-timeout', '20']
     timed_out = False

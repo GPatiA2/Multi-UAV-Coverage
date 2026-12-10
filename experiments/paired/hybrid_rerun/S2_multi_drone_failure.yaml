@@ -1,0 +1,10 @@
+# Hybrid-only rerun of experiments/paired/S2_multi_drone_failure.yaml (same names, schedule and reps).
+runs:
+- name: multi_drone_failure
+  world_dir: config/exp_config/multi_drone_failure
+  mission_dir: missions/multi_drone_failure
+  modes:
+  - centralized
+  times: 10
+  failure_schedule: experiments/failure_schedule.yaml
+  mode_suffix: true

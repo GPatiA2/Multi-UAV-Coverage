@@ -35,6 +35,10 @@ from scipy.optimize import linear_sum_assignment, minimize
 
 
 class Binpat(DistributionAlgorithm):
+    # Luna et al.'s cost includes each UAV's flight back to its start position after the
+    # mission. Our runs land at the last waypoint and measure the makespan to the last pose,
+    # so mission_executor.py --no-return-cost drops that term (altitude terms are kept).
+    INCLUDE_RETURN_COST = True
 
     @staticmethod
     def distribute_area(
@@ -242,6 +246,8 @@ class Binpat(DistributionAlgorithm):
                     waypoints_grid[int(tracks_firsts[j]), :]-initial_position_list[i, :]))  # Initial position
                 return_cost = abs(
                     LA.norm(waypoints_grid[int(tracks_lasts[j]), :]-last_position_list[i, :]))  # Last position
+                if not Binpat.INCLUDE_RETURN_COST:
+                    return_cost = 0.0
                 mission_cost = abs(tracks_distribution_matrix[j])
                 # up_down_delay = abs(
                 #     2*altitude_matrix[i]+2*(altitude_matrix[i]-mission_altitude))

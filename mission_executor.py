@@ -678,6 +678,9 @@ def main() -> int:
                         help="Skip publishing solar panel markers to the AR overlay")
     parser.add_argument("--use-powell", action="store_true",
                         help="Optimise BINPAT UAV weights with Powell's method to minimise makespan")
+    parser.add_argument("--no-return-cost", action="store_true",
+                        help="Leave the return flight to the start position out of the BINPAT "
+                             "cost (drones land at their last waypoint)")
     parser.add_argument("--replan", choices=["full", "local", "none"], default="full",
                         help="Type I recovery: full repartition of all unvisited waypoints "
                              "(Luna et al. 2024), local split of the failed drone's waypoints, "
@@ -705,6 +708,9 @@ def main() -> int:
     rclpy.init()
 
     initial_positions = read_initial_positions(uav_names, args.use_sim_time, args.verbose)
+    if args.no_return_cost:
+        from swarm_pylib.binpat import Binpat
+        Binpat.INCLUDE_RETURN_COST = False
     _, mission = MissionInterpreter.planner(0, payload, use_cartesian, initial_positions, max_wp_distance, filter_collinear, use_powell=args.use_powell)
     flight = build_flight_plan(mission, takeoff_height)
 

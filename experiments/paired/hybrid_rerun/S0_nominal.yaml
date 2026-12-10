@@ -1,0 +1,9 @@
+# Hybrid-only rerun of experiments/paired/S0_nominal.yaml (same names, schedule and reps).
+runs:
+- name: S0_nominal
+  world_dir: config/exp_config/FailRun
+  mission_dir: missions/FailRun
+  modes:
+  - centralized
+  times: 1
+  mode_suffix: true

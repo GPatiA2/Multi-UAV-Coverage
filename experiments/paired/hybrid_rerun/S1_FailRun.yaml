@@ -1,0 +1,10 @@
+# Hybrid-only rerun of experiments/paired/S1_FailRun.yaml (same names, schedule and reps).
+runs:
+- name: FailRun
+  world_dir: config/exp_config/FailRun
+  mission_dir: missions/FailRun
+  modes:
+  - centralized
+  times: 10
+  failure_schedule: experiments/failure_schedule.yaml
+  mode_suffix: true
