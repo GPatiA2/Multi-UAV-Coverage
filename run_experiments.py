@@ -109,6 +109,8 @@ class SimConfig:
     # JSON from oracle/precompute_initial_routes.py: send_mission.py starts from these
     # routes instead of an initial auction (S0 oracle runs)
     initial_routes: Optional[Path] = None
+    # extra options for config/kb_handlers_*.py on top of the mode's (_KB_OPTS)
+    kb_opts: dict = field(default_factory=dict)
 
 
 DEFAULT_CONFIG_FILE = SCRIPT_DIR / 'experiments.yaml'
@@ -212,6 +214,7 @@ def _expand_entry(entry: dict) -> List[SimConfig]:
                 rep=int(entry.get('rep', 1)),
                 initial_routes=(Path(entry['initial_routes_dir']) / f'{mf.stem}.json'
                                 if entry.get('initial_routes_dir') else None),
+                kb_opts=entry.get('kb_opts') or {},
             ))
     return configs
 
@@ -286,6 +289,7 @@ def _write_kb_opts(config: SimConfig, payload: dict) -> None:
         'col_orientation': float(area.get('orientation', 90.0)),
         'col_spacing': float(area.get('streetSpacing', 1.0)),
         **_KB_OPTS.get(config.mode, {}),
+        **config.kb_opts,
     }
     KB_OPTS_FILE.write_text(json.dumps(opts))
     print(f'  [kb] handler options: {opts}', flush=True)

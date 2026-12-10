@@ -1,0 +1,14 @@
+# S3 oracle runs, paired with campaign_S3_v2 (same seeded schedule and reps). A panel
+# anomaly (Type II) is re-planned by the oracle with OR-Tools over every uninspected
+# waypoint plus the panel (kb_opts oracle_panel_replan), instead of re-auctioning the panel.
+runs:
+- name: multi_panel_failure_runs
+  world_dir: config/exp_config/multi_panel_failure_runs
+  mission_dir: missions/multi_panel_failure_runs
+  modes:
+  - oracle
+  mode_suffix: true
+  kb_opts:
+    oracle_panel_replan: true
+  times: 10
+  failure_schedule: experiments/failure_schedule.yaml

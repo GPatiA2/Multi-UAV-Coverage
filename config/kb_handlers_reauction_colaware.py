@@ -30,6 +30,9 @@ run; it is re-read on every handler call, so one stack serves every method:
                              #   (<point> pathRank "<rank>" facts), else column-aware
      "recovery_allocator": "auction",  # "oracle": Type I recovery re-plans every
                              #   uninspected waypoint with the OR-Tools min-max VRP
+     "oracle_panel_replan": false,  # with the oracle: a panel anomaly (Type II) is
+                             #   also re-planned with OR-Tools, over every uninspected
+                             #   waypoint plus the panel, instead of re-auctioning the panel
      "oracle_time_limit": 5.0}
 
 Missing file or keys fall back to the constants below (real-flight defaults).
@@ -338,7 +341,7 @@ def _uninspected(query, drone: str) -> list:
     return [r for r in assigned if r['point'] not in finished]
 
 
-def _do_oracle_recovery(ctx: KBHandlerContext) -> None:
+def _do_oracle_recovery(ctx: KBHandlerContext, extra_points: dict | None = None) -> None:
     """Upper-bound recovery: omniscient centralized re-plan with OR-Tools.
 
     Freezes every survivor, gathers all uninspected waypoints (the failed drone's
@@ -348,6 +351,9 @@ def _do_oracle_recovery(ctx: KBHandlerContext) -> None:
     follows the oracle's route (pathRank). The solve time is published as an
     `oracle solveTime` fact so the analysis can discount it from the makespan.
     Bypasses the gateway on purpose: it is a bound, not a deployable method.
+
+    With extra_points ({point: [x, y]}, a re-inspected panel) the caller is a live
+    coordinator rather than the failed drone: it re-plans itself too and keeps flying.
     """
     import subprocess
     from geometry_msgs.msg import PoseStamped
@@ -357,7 +363,9 @@ def _do_oracle_recovery(ctx: KBHandlerContext) -> None:
 
     me = ctx.drone_namespace
     failed = {b['drone'] for b in ctx.query(['?drone droneStatus ?s']) if b.get('s') == 'failed'}
-    survivors = sorted(ns for ns in ctx.get_active_namespaces() if ns != me and ns not in failed)
+    replan_self = extra_points is not None
+    survivors = sorted(ns for ns in set(ctx.get_active_namespaces()) | ({me} if replan_self else set())
+                       if (ns != me or replan_self) and ns not in failed)
     if not survivors:
         print(f'[kb_monitor] {me}: oracle — no survivors')
         _send_land_mission(ctx)
@@ -401,6 +409,7 @@ def _do_oracle_recovery(ctx: KBHandlerContext) -> None:
     starts = {ns: list(poses[ns]) for ns in survivors if ns in poses}
 
     points = {r['point']: [float(r['x']), float(r['y'])] for r in _uninspected(ctx.query, me)}
+    points.update(extra_points or {})
     for ns in survivors:
         for r in _uninspected(peers[ns].query, ns):
             points[r['point']] = [float(r['x']), float(r['y'])]
@@ -493,7 +502,8 @@ def _do_oracle_recovery(ctx: KBHandlerContext) -> None:
     time.sleep(0.5)
     for h in peers.values():
         h.destroy()
-    _send_land_mission(ctx)
+    if not replan_self:
+        _send_land_mission(ctx)
 
 
 def on_panel_anomaly(bindings: list, ctx: KBHandlerContext) -> None:
@@ -588,6 +598,14 @@ def on_panel_anomaly(bindings: list, ctx: KBHandlerContext) -> None:
         time.sleep(0.1)
 
     all_ns = survivors
+
+    if _opts().get('recovery_allocator') == 'oracle' and _opts().get('oracle_panel_replan'):
+        print(f'[kb_monitor] {ctx.drone_namespace}: panel anomaly {panel_id} — oracle re-plan')
+        # in a thread, like the Type I recovery, so this callback returns at once
+        threading.Thread(target=_do_oracle_recovery, args=(ctx,),
+                         kwargs={'extra_points': {panel_id: [panel_x, panel_y]}},
+                         daemon=True).start()
+        return
 
     elements = [
         {
