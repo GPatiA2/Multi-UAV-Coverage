@@ -408,8 +408,9 @@ def t_reinsp(rec, ctx):
     return sum(ds) / len(ds) if ds else None
 
 
+# defined wherever the rep has an oracle run (S1, S2, S4, and S3 since its oracle runs)
 @run_metric('dT_oracle', label=r'$\Delta T_{\mathrm{OR}}$', higher_is_better=False,
-            scenarios=_DRONE_FAILURE, exclude_methods=['oracle', 'norecovery'])
+            exclude_methods=['oracle', 'norecovery'])
 def dT_oracle(rec, ctx):
     """M4 makespan overhead over the same-rep oracle, T_m / T_OR - 1 (the
     oracle's solve time discounted).  Replaces rho."""

@@ -3,15 +3,15 @@
 paired_analysis.py output directory.
 
   table3_means.tex        one row per cell (scenario, N); for rho, sigma_H and Delta T_OR
-                          the mean of each method over the repetitions.  The best of the
-                          hybrid, CBBA and the auction is in bold; a mark on the hybrid or
-                          CBBA value says the paired difference with the auction is
-                          significant (Wilcoxon + Holm, p < 0.05): * the auction is better,
-                          dagger the method is better than the auction.
+                          the mean of each method over the repetitions.  The auction's
+                          value is in bold when its paired difference with the hybrid or
+                          with CBBA is significant in its favour (Wilcoxon + Holm,
+                          p < 0.05); a hybrid or CBBA value is in bold when it is
+                          significantly better than the auction's; no other marks.
   table3_summary.tex      win / tie / loss counts of the auction per comparison and metric
-  fig_rho_sigma.pdf/png   rho (top) and sigma_H (bottom) against N, one panel per scenario,
-                          one line per method (mean) with a shaded 95 % t band
-  fig_dt_oracle.pdf/png   Delta T_OR against N for S1, S2, S4 (S3 has no oracle)
+  fig_resilience.pdf/png  rho, sigma_H and makespan overhead against N, one column per
+                          scenario, one line per method (mean) with a shaded 95 % t band.
+                          Third row: Delta T_OR (oracle makespan = dashed line at 0).
 
 Usage: python3 metric_scripts/plot_resilience_absolute.py results/paired_analysis_v2_common [--out DIR]
 """
@@ -98,14 +98,12 @@ def means_table(vals, stats) -> str:
                        f'{arrow[pm.RUN_METRICS[m].higher_is_better]}}}' for m in METRICS)
     head2 = ' & '.join(SHORT[me] for m in METRICS for me in cols[m])
     lines = [r'\begin{table*}[htbp]', r'\centering', r'\small',
-             r'\caption{Primary resilience metrics, mean over the 10 repetitions of each cell '
-             r'(9 for CBBA in S2 at $N = 5$); arrows give the direction of improvement. The best '
-             r'value among the hybrid, CBBA and the auction is in bold. A mark on a hybrid or CBBA '
-             r'value indicates a significant paired difference with the auction (Wilcoxon '
-             r'signed-rank, Holm-corrected, $p < 0.05$): $^{*}$ the auction is better, '
-             r'$^{\dagger}$ the method is better than the auction. The oracle is a reference '
-             r'bound and is not marked; $\Delta T_{\mathrm{OR}}$ is measured against it and is not '
-             r'defined in S3.}',
+             r'\caption{Primary resilience metrics, mean over the 10 repetitions of each cell'
+             r'; arrows give the direction of improvement. An auction value is in bold when the '
+             r'paired tests of Section~\ref{sec:stats} find it significantly better than the '
+             r'hybrid, CBBA or both; a hybrid or CBBA value '
+             r'is in bold when it is significantly better than the auction. The oracle is a '
+             r'reference bound and is not tested; $\Delta T_{\mathrm{OR}}$ is measured against it.}',
              r'\label{tab:resilience_paired}',
              '\\begin{tabular}{' + spec + '}', r'\toprule',
              ' &  & ' + head1 + r' \\',
@@ -116,22 +114,17 @@ def means_table(vals, stats) -> str:
         for k, n in enumerate(ns):
             cells = []
             for m in METRICS:
-                mt = pm.RUN_METRICS[m]
                 means = {me: statistics.mean(vals[(m, sc, me, n)]) for me in cols[m]
                          if vals.get((m, sc, me, n))}
-                cand = [me for me in ('centralized', 'cbba', 'decentralized') if me in means]
-                best = ((max if mt.higher_is_better else min)(cand, key=lambda me: means[me])
-                        if cand else None)
+                wins = any(sig.get((m, sc, n, me)) == 1 for me in ('centralized', 'cbba'))
                 for me in cols[m]:
                     if me not in means:
                         cells.append('---')
                         continue
                     txt = FMT[m].format(means[me])
-                    if me == best:
+                    if ((me == 'decentralized' and wins) or
+                            (me in ('centralized', 'cbba') and sig.get((m, sc, n, me)) == -1)):
                         txt = f'\\textbf{{{txt}}}'
-                    v = sig.get((m, sc, n, me))
-                    if me in ('centralized', 'cbba') and v:
-                        txt += '$^{*}$' if v == 1 else '$^{\\dagger}$'
                     cells.append(txt)
             first = f'\\multirow{{{len(ns)}}}{{*}}{{{sc}}}' if k == 0 else ''
             lines.append(f'{first} & {n} & ' + ' & '.join(cells) + r' \\')
@@ -194,44 +187,45 @@ def _panel(ax, vals, m, sc, methods):
     ax.spines[['top', 'right']].set_visible(False)
 
 
-def fig_rho_sigma(vals, path: Path):
+def fig_resilience(vals, path: Path):
+    """rho, sigma_H and makespan overhead (Delta T_OR; Delta T_nom in S3) in one figure."""
+    from matplotlib.ticker import PercentFormatter
     plt = _setup()
-    fig, axes = plt.subplots(2, 4, figsize=(7.2, 4.0), sharex=True, sharey='row')
+    fig = plt.figure(figsize=(7.2, 5.8))
+    axes = [[None] * 4 for _ in range(3)]
+    for i in range(3):
+        for j, sc in enumerate(SCEN):
+            # every row shares its y axis across scenarios
+            ref = axes[i][0] if j else None
+            if i == 2 and j == 3:
+                ref = axes[2][0]
+            axes[i][j] = fig.add_subplot(3, 4, 4 * i + j + 1, sharey=ref,
+                                         sharex=axes[0][0] if (i or j) else None)
+    base = ('centralized', 'cbba', 'decentralized')
     for i, m in enumerate(('rho', 'sigma_H')):
         for j, sc in enumerate(SCEN):
             ax = axes[i][j]
             _panel(ax, vals, m, sc, METHODS)
+            ax.tick_params(labelbottom=False)
             if i == 0:
                 ax.set_title(SCEN_NAME[sc])
             if j == 0:
                 ax.set_ylabel(f'{pm.RUN_METRICS[m].label} (higher is better)')
-            if i == 1:
-                ax.set_xlabel('Fleet size $N$')
-    h, lab = axes[0][0].get_legend_handles_labels()
-    fig.legend(h, lab, loc='upper center', ncol=4, frameon=False, bbox_to_anchor=(0.5, 1.0))
-    fig.tight_layout(rect=(0, 0, 1, 0.94))
-    fig.savefig(path.with_suffix('.pdf'))
-    fig.savefig(path.with_suffix('.png'), dpi=220)
-    plt.close(fig)
-
-
-def fig_dt_oracle(vals, path: Path):
-    plt = _setup()
-    scen = ('S1', 'S2', 'S4')
-    fig, axes = plt.subplots(1, 3, figsize=(7.2, 2.3), sharey=True)
-    for j, sc in enumerate(scen):
-        ax = axes[j]
-        ax.axhline(0, color=STYLE['oracle']['color'], lw=1.4, ls=(0, (4, 2)), zorder=2.5)
-        _panel(ax, vals, 'dT_oracle', sc, ('centralized', 'cbba', 'decentralized'))
-        ax.set_title(SCEN_NAME[sc])
+            else:
+                ax.tick_params(labelleft=False)
+    for j, sc in enumerate(SCEN):
+        ax = axes[2][j]
         ax.set_xlabel('Fleet size $N$')
+        ax.axhline(0, color=STYLE['oracle']['color'], lw=1.4, ls=(0, (4, 2)), zorder=2.5)
+        _panel(ax, vals, 'dT_oracle', sc, base)
+        ax.yaxis.set_major_formatter(PercentFormatter(1.0, decimals=0))
         if j == 0:
             ax.set_ylabel(r'$\Delta T_{\mathrm{OR}}$ (lower is better)')
-    h, lab = axes[0].get_legend_handles_labels()
-    h.append(plt.Line2D([], [], color=STYLE['oracle']['color'], ls=(0, (4, 2)), lw=1.4))
-    lab.append('Oracle makespan')
-    fig.legend(h, lab, loc='upper center', ncol=4, frameon=False, bbox_to_anchor=(0.5, 1.02))
-    fig.tight_layout(rect=(0, 0, 1, 0.88))
+        else:
+            ax.tick_params(labelleft=False)
+    h, lab = axes[0][0].get_legend_handles_labels()
+    fig.legend(h, lab, loc='upper center', ncol=4, frameon=False, bbox_to_anchor=(0.5, 1.0))
+    fig.tight_layout(rect=(0, 0, 1, 0.955))
     fig.savefig(path.with_suffix('.pdf'))
     fig.savefig(path.with_suffix('.png'), dpi=220)
     plt.close(fig)
@@ -247,8 +241,7 @@ def main():
     vals, stats = load(args.analysis_dir)
     (out / 'table3_means.tex').write_text(means_table(vals, stats))
     (out / 'table3_summary.tex').write_text(summary_table(stats))
-    fig_rho_sigma(vals, out / 'fig_rho_sigma')
-    fig_dt_oracle(vals, out / 'fig_dt_oracle')
+    fig_resilience(vals, out / 'fig_resilience')
     print((out / 'table3_means.tex').read_text())
 
 
