@@ -105,20 +105,42 @@ def oracle_solve_s(rec: dict) -> float:
     return sum(d for _, d in ((rec.get('bag') or {}).get('oracle_solves') or []))
 
 
+# Written by metric_scripts/oracle_freeze.py: per oracle re-plan, the interval during
+# which the re-plan holds the fleet (PAUSE to the last survivor's new EXECUTE). The
+# oracle is a reference for plan quality, so this whole interval is discounted.
+ORACLE_FREEZE = Path(__file__).resolve().parent.parent / 'results' / 'paired_analysis' / 'oracle_freeze.csv'
+_freeze_rows: Optional[Dict[str, List[tuple]]] = None
+
+
+def oracle_intervals(rec: dict) -> List[tuple]:
+    """[(start, duration)] to discount for an oracle run: the measured freezes when
+    oracle_freeze.csv has the run, else each solve alone (ending at its fact)."""
+    global _freeze_rows
+    if _freeze_rows is None:
+        _freeze_rows = {}
+        if ORACLE_FREEZE.exists():
+            with ORACLE_FREEZE.open() as f:
+                for row in csv.DictReader(f):
+                    _freeze_rows.setdefault(row['run'], []).append(
+                        (float(row['t_freeze']), float(row['freeze_s'])))
+    if rec['run'] in _freeze_rows:
+        return _freeze_rows[rec['run']]
+    return [(ts - d, d) for ts, d in ((rec.get('bag') or {}).get('oracle_solves') or [])]
+
+
 def adjusted_steps(rec: dict, ctx) -> Optional[List[list]]:
-    """Utilization curve, with oracle solve time removed: every step after a
-    solve fact is shifted left by that solve's duration (the solve is assumed
-    to block the fleet; the fact is asserted when the solve has finished)."""
+    """Utilization curve with the oracle's re-plan time removed: each interval
+    (start, duration) from oracle_intervals is cut out of the time axis."""
     bag = rec.get('bag') or {}
     steps = bag.get('steps')
     if not steps:
         return None
-    solves = bag.get('oracle_solves') or []
-    if not (ctx.discount_oracle and solves):
+    iv = oracle_intervals(rec) if ctx.discount_oracle else []
+    if not iv:
         return steps
     out = []
     for t, u in steps:
-        shift = sum(d for ts, d in solves if ts <= t)
+        shift = sum(min(max(t - a, 0.0), d) for a, d in iv)
         out.append([max(0.0, t - shift), u])
     return out
 
@@ -127,7 +149,8 @@ def adjusted_makespan(rec: dict, ctx) -> Optional[float]:
     ms = rec['metrics'].get('makespan')
     if ms is None:
         return None
-    return ms - (oracle_solve_s(rec) if ctx.discount_oracle else 0.0)
+    iv = oracle_intervals(rec) if ctx.discount_oracle else []
+    return ms - sum(d for _, d in iv)
 
 
 # the hybrid talks to its central planner over plain ROS topics, not the CA
