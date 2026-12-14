@@ -33,6 +33,9 @@ Recovery communication (kappa), per failure, in the window
                     (hybrid).  The auction family's own mission_update goes to
                     the drone itself and is local.  The oracle bypasses the
                     gateway on purpose (it is a bound), so it gets no kappa.
+                    Redundant bids (a known state re-sent, see _BidFilter) and
+                    the sender itself as receiver are not counted; the
+                    unfiltered totals stay in k_msgs_raw / k_bytes_raw.
   m_lost            the failed drone's waypoints it had not flown over by the injection
                     (the work to redistribute, the same unit for every method)
   kappa = sum k_bytes / sum m_lost over the run's failures  [bytes/wp]
@@ -109,8 +112,41 @@ def allocation_time(records, method: str, t_inj: float, execute: float, pause):
     return done[-1] - started[0] if done else None
 
 
+class _BidFilter:
+    """Keeps only the bids a CBBA/auction peer actually needs to send.
+
+    The as2_auction_behavior plugin base answers EVERY received bid with a bid
+    to all participants, even when nothing changed and after convergence, so
+    two peers ping-pong identical bids until the action ends (hundreds per
+    recovery, bounded by link latency, not by the algorithm).  Counted here, as
+    a consensus protocol would send them:
+      (a) the sender's first bid, or one whose (y, z) differs from the last
+          counted bid of that sender (new information), or
+      (b) a reply to a peer whose latest counted bid disagrees with the
+          sender's state and that the sender has not answered yet
+          (the confirmation consensus needs).
+    Everything else repeats a known state and is dropped."""
+
+    def __init__(self):
+        self.last = {}      # sender -> payload of its last counted bid
+        self.answered = {}  # (sender, peer) -> peer payload already answered
+
+    def keep(self, sender: str, data: bytes) -> bool:
+        new_info = self.last.get(sender) != data
+        stale = [p for p, d in self.last.items()
+                 if p != sender and d != data and self.answered.get((sender, p)) != d]
+        if not (new_info or stale):
+            return False
+        for p in stale:
+            self.answered[(sender, p)] = self.last[p]
+        self.last[sender] = data
+        return True
+
+
 def recovery_traffic(bag_dir: Path, drones: list, method: str) -> list:
-    """(t, msgs, bytes) of every recovery-type inter-agent message in the bag."""
+    """(t, msgs, bytes, raw_msgs, raw_bytes) of every recovery-type inter-agent
+    message in the bag.  msgs/bytes drop redundant bids (_BidFilter) and count
+    only real receivers: the gateway skips the sender listed in `agents`."""
     import rosbag2_py
     from rclpy.serialization import deserialize_message
     from as2_msgs.msg import LocalGenericMessage
@@ -123,17 +159,23 @@ def recovery_traffic(bag_dir: Path, drones: list, method: str) -> list:
     reader.open(rosbag2_py.StorageOptions(uri=str(bag_dir), storage_id='sqlite3'),
                 rosbag2_py.ConverterOptions('', ''))
     reader.set_filter(rosbag2_py.StorageFilter(topics=topics))
+    bids = _BidFilter()
     out = []
     while reader.has_next():
         topic, raw, ts = reader.read_next()
         if method == 'centralized':
-            out.append((ts * 1e-9, 1, len(raw)))
+            out.append((ts * 1e-9, 1, len(raw), 1, len(raw)))
             continue
         msg = deserialize_message(raw, LocalGenericMessage)
-        if msg.type not in _AUCTION_TYPES or b'panel_anomaly' in bytes(msg.data):
+        data = bytes(msg.data)
+        if msg.type not in _AUCTION_TYPES or b'panel_anomaly' in data:
             continue
-        n = max(1, len(msg.agents))
-        out.append((ts * 1e-9, n, n * len(msg.data)))
+        sender = topic.split('/')[1]
+        n_raw = max(1, len(msg.agents))
+        n = sum(1 for a in msg.agents if a.lstrip('/') != sender)
+        if msg.type == 'bid' and not bids.keep(sender, data):
+            n = 0
+        out.append((ts * 1e-9, n, n * len(data), n_raw, n_raw * len(data)))
     return out
 
 
@@ -187,9 +229,11 @@ def breakdown(run_dir: Path, rec: dict) -> list:
             row['t_overhead'] = row['t_react'] - row['t_alloc']
         if traffic is not None:
             t_end = execute + KAPPA_SLACK_S
-            win = [(n, b) for t, n, b in traffic if t_inj - 1e-3 <= t <= t_end]
-            row['k_msgs'] = sum(n for n, _ in win)
-            row['k_bytes'] = sum(b for _, b in win)
+            win = [w[1:] for w in traffic if t_inj - 1e-3 <= w[0] <= t_end]
+            row['k_msgs'] = sum(w[0] for w in win)
+            row['k_bytes'] = sum(w[1] for w in win)
+            row['k_msgs_raw'] = sum(w[2] for w in win)
+            row['k_bytes_raw'] = sum(w[3] for w in win)
             row['m_lost'] = lost_waypoints(records, name, t_inj)
         out.append(row)
     return out
@@ -218,7 +262,7 @@ def main() -> None:
     args.out.mkdir(parents=True, exist_ok=True)
     df.to_csv(args.out / 'react_breakdown.csv', index=False)
     cols = [c for c in ('t_react', 't_detect', 't_hold', 't_decide', 't_net', 't_alloc', 't_overhead',
-                        'k_msgs', 'k_bytes', 'm_lost') if c in df]
+                        'k_msgs', 'k_bytes', 'k_msgs_raw', 'k_bytes_raw', 'm_lost') if c in df]
     print(df.groupby(['scenario', 'n', 'method'])[cols].mean().round(2).to_string())
     print(df.groupby('method')[cols].describe().T.round(2).to_string())
 

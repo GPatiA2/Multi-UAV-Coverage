@@ -1,0 +1,59 @@
+\begin{table*}[htbp]
+\centering
+\small
+\caption{Resilience metrics, mean $\pm$ sd (number of runs).}
+\label{tab:resilience_all}
+\begin{tabular}{cllcccc}
+\toprule
+$N$ & Method & & S1 & S2 & S3 & S4 \\
+\midrule
+  \multirow{11}{*}{2} & Auction & $\rho$ & $0.557\pm0.064$\,{\scriptsize(10)} & --- & $0.910\pm0.016$\,{\scriptsize(10)} & $0.554\pm0.080$\,{\scriptsize(10)} \\
+   &  & $\sigma_H$ & $0.760\pm0.006$\,{\scriptsize(10)} & --- & $0.760\pm0.014$\,{\scriptsize(10)} & $0.772\pm0.005$\,{\scriptsize(10)} \\
+   &  & $\Delta T_{\mathrm{OR}}$ & $0.044\pm0.019$\,{\scriptsize(10)} & --- & $-0.058\pm0.061$\,{\scriptsize(10)} & $0.016\pm0.023$\,{\scriptsize(10)} \\
+   & Hybrid & $\rho$ & $0.517\pm0.045$\,{\scriptsize(10)} & --- & $0.643\pm0.008$\,{\scriptsize(10)} & $0.519\pm0.031$\,{\scriptsize(10)} \\
+   &  & $\sigma_H$ & $0.750\pm0.004$\,{\scriptsize(10)} & --- & $0.736\pm0.016$\,{\scriptsize(10)} & $0.765\pm0.008$\,{\scriptsize(10)} \\
+   &  & $\Delta T_{\mathrm{OR}}$ & $0.093\pm0.040$\,{\scriptsize(10)} & --- & $0.240\pm0.075$\,{\scriptsize(10)} & $0.058\pm0.074$\,{\scriptsize(10)} \\
+   & CBBA & $\rho$ & $0.525\pm0.048$\,{\scriptsize(10)} & --- & $0.814\pm0.042$\,{\scriptsize(10)} & $0.521\pm0.059$\,{\scriptsize(10)} \\
+   &  & $\sigma_H$ & $0.756\pm0.005$\,{\scriptsize(10)} & --- & $0.759\pm0.015$\,{\scriptsize(10)} & $0.767\pm0.005$\,{\scriptsize(10)} \\
+   &  & $\Delta T_{\mathrm{OR}}$ & $0.083\pm0.039$\,{\scriptsize(10)} & --- & $0.039\pm0.078$\,{\scriptsize(10)} & $0.055\pm0.031$\,{\scriptsize(10)} \\
+   & Oracle & $\rho$ & $0.595\pm0.076$\,{\scriptsize(10)} & --- & $0.849\pm0.060$\,{\scriptsize(10)} & $0.568\pm0.084$\,{\scriptsize(10)} \\
+   &  & $\sigma_H$ & $0.773\pm0.004$\,{\scriptsize(10)} & --- & $0.760\pm0.011$\,{\scriptsize(10)} & $0.779\pm0.007$\,{\scriptsize(10)} \\
+\midrule
+  \multirow{11}{*}{3} & Auction & $\rho$ & $0.803\pm0.130$\,{\scriptsize(10)} & $0.544\pm0.034$\,{\scriptsize(10)} & $0.954\pm0.045$\,{\scriptsize(10)} & $0.720\pm0.110$\,{\scriptsize(10)} \\
+   &  & $\sigma_H$ & $0.749\pm0.012$\,{\scriptsize(10)} & $0.792\pm0.015$\,{\scriptsize(10)} & $0.736\pm0.013$\,{\scriptsize(10)} & $0.735\pm0.022$\,{\scriptsize(10)} \\
+   &  & $\Delta T_{\mathrm{OR}}$ & $0.141\pm0.141$\,{\scriptsize(10)} & $0.001\pm0.079$\,{\scriptsize(10)} & $0.124\pm0.069$\,{\scriptsize(10)} & $0.215\pm0.148$\,{\scriptsize(10)} \\
+   & Hybrid & $\rho$ & $0.860\pm0.025$\,{\scriptsize(10)} & $0.533\pm0.043$\,{\scriptsize(10)} & $1.081\pm0.016$\,{\scriptsize(10)} & $0.815\pm0.013$\,{\scriptsize(10)} \\
+   &  & $\sigma_H$ & $0.756\pm0.008$\,{\scriptsize(10)} & $0.787\pm0.015$\,{\scriptsize(10)} & $0.741\pm0.014$\,{\scriptsize(10)} & $0.750\pm0.017$\,{\scriptsize(10)} \\
+   &  & $\Delta T_{\mathrm{OR}}$ & $0.070\pm0.053$\,{\scriptsize(10)} & $0.014\pm0.076$\,{\scriptsize(10)} & $-0.010\pm0.047$\,{\scriptsize(10)} & $0.096\pm0.088$\,{\scriptsize(10)} \\
+   & CBBA & $\rho$ & $0.802\pm0.062$\,{\scriptsize(10)} & $0.477\pm0.040$\,{\scriptsize(10)} & $0.940\pm0.044$\,{\scriptsize(10)} & $0.754\pm0.042$\,{\scriptsize(10)} \\
+   &  & $\sigma_H$ & $0.745\pm0.012$\,{\scriptsize(10)} & $0.780\pm0.014$\,{\scriptsize(10)} & $0.731\pm0.013$\,{\scriptsize(10)} & $0.740\pm0.022$\,{\scriptsize(10)} \\
+   &  & $\Delta T_{\mathrm{OR}}$ & $0.136\pm0.093$\,{\scriptsize(10)} & $0.082\pm0.081$\,{\scriptsize(10)} & $0.140\pm0.062$\,{\scriptsize(10)} & $0.168\pm0.122$\,{\scriptsize(10)} \\
+   & Oracle & $\rho$ & $0.925\pm0.062$\,{\scriptsize(10)} & $0.544\pm0.093$\,{\scriptsize(10)} & $1.069\pm0.049$\,{\scriptsize(10)} & $0.903\pm0.087$\,{\scriptsize(10)} \\
+   &  & $\sigma_H$ & $0.759\pm0.003$\,{\scriptsize(10)} & $0.819\pm0.018$\,{\scriptsize(10)} & $0.748\pm0.012$\,{\scriptsize(10)} & $0.761\pm0.009$\,{\scriptsize(10)} \\
+\midrule
+  \multirow{11}{*}{4} & Auction & $\rho$ & $0.745\pm0.075$\,{\scriptsize(10)} & $0.561\pm0.137$\,{\scriptsize(10)} & $0.865\pm0.054$\,{\scriptsize(10)} & $0.758\pm0.054$\,{\scriptsize(10)} \\
+   &  & $\sigma_H$ & $0.733\pm0.008$\,{\scriptsize(10)} & $0.754\pm0.026$\,{\scriptsize(10)} & $0.723\pm0.016$\,{\scriptsize(10)} & $0.744\pm0.022$\,{\scriptsize(10)} \\
+   &  & $\Delta T_{\mathrm{OR}}$ & $0.246\pm0.063$\,{\scriptsize(10)} & $0.175\pm0.185$\,{\scriptsize(10)} & $0.182\pm0.088$\,{\scriptsize(10)} & $0.161\pm0.097$\,{\scriptsize(10)} \\
+   & Hybrid & $\rho$ & $0.643\pm0.050$\,{\scriptsize(10)} & $0.491\pm0.027$\,{\scriptsize(10)} & $0.477\pm0.007$\,{\scriptsize(10)} & $0.652\pm0.040$\,{\scriptsize(10)} \\
+   &  & $\sigma_H$ & $0.701\pm0.014$\,{\scriptsize(10)} & $0.729\pm0.034$\,{\scriptsize(10)} & $0.664\pm0.020$\,{\scriptsize(10)} & $0.722\pm0.025$\,{\scriptsize(10)} \\
+   &  & $\Delta T_{\mathrm{OR}}$ & $0.393\pm0.132$\,{\scriptsize(10)} & $0.265\pm0.178$\,{\scriptsize(10)} & $0.796\pm0.108$\,{\scriptsize(10)} & $0.304\pm0.174$\,{\scriptsize(10)} \\
+   & CBBA & $\rho$ & $0.718\pm0.069$\,{\scriptsize(10)} & $0.528\pm0.066$\,{\scriptsize(10)} & $0.777\pm0.094$\,{\scriptsize(10)} & $0.677\pm0.083$\,{\scriptsize(10)} \\
+   &  & $\sigma_H$ & $0.730\pm0.012$\,{\scriptsize(10)} & $0.751\pm0.028$\,{\scriptsize(10)} & $0.715\pm0.026$\,{\scriptsize(10)} & $0.731\pm0.024$\,{\scriptsize(10)} \\
+   &  & $\Delta T_{\mathrm{OR}}$ & $0.286\pm0.115$\,{\scriptsize(10)} & $0.213\pm0.167$\,{\scriptsize(10)} & $0.301\pm0.170$\,{\scriptsize(10)} & $0.273\pm0.183$\,{\scriptsize(10)} \\
+   & Oracle & $\rho$ & $0.961\pm0.055$\,{\scriptsize(10)} & $0.697\pm0.129$\,{\scriptsize(10)} & $1.030\pm0.054$\,{\scriptsize(10)} & $0.902\pm0.098$\,{\scriptsize(10)} \\
+   &  & $\sigma_H$ & $0.755\pm0.009$\,{\scriptsize(10)} & $0.807\pm0.016$\,{\scriptsize(10)} & $0.746\pm0.013$\,{\scriptsize(10)} & $0.766\pm0.014$\,{\scriptsize(10)} \\
+\midrule
+  \multirow{11}{*}{5} & Auction & $\rho$ & $0.617\pm0.074$\,{\scriptsize(10)} & $0.525\pm0.107$\,{\scriptsize(10)} & $0.812\pm0.057$\,{\scriptsize(10)} & $0.632\pm0.120$\,{\scriptsize(10)} \\
+   &  & $\sigma_H$ & $0.745\pm0.024$\,{\scriptsize(10)} & $0.750\pm0.026$\,{\scriptsize(10)} & $0.732\pm0.022$\,{\scriptsize(10)} & $0.743\pm0.017$\,{\scriptsize(10)} \\
+   &  & $\Delta T_{\mathrm{OR}}$ & $0.152\pm0.109$\,{\scriptsize(10)} & $0.142\pm0.128$\,{\scriptsize(10)} & $0.033\pm0.103$\,{\scriptsize(10)} & $0.176\pm0.202$\,{\scriptsize(10)} \\
+   & Hybrid & $\rho$ & $0.479\pm0.040$\,{\scriptsize(10)} & $0.392\pm0.026$\,{\scriptsize(10)} & $0.466\pm0.007$\,{\scriptsize(10)} & $0.444\pm0.054$\,{\scriptsize(10)} \\
+   &  & $\sigma_H$ & $0.722\pm0.039$\,{\scriptsize(10)} & $0.733\pm0.039$\,{\scriptsize(10)} & $0.706\pm0.020$\,{\scriptsize(10)} & $0.713\pm0.017$\,{\scriptsize(10)} \\
+   &  & $\Delta T_{\mathrm{OR}}$ & $0.351\pm0.153$\,{\scriptsize(10)} & $0.346\pm0.201$\,{\scriptsize(10)} & $0.504\pm0.106$\,{\scriptsize(10)} & $0.447\pm0.147$\,{\scriptsize(10)} \\
+   & CBBA & $\rho$ & $0.441\pm0.081$\,{\scriptsize(10)} & $0.392\pm0.088$\,{\scriptsize(9)} & $0.477\pm0.092$\,{\scriptsize(10)} & $0.438\pm0.061$\,{\scriptsize(10)} \\
+   &  & $\sigma_H$ & $0.715\pm0.033$\,{\scriptsize(10)} & $0.729\pm0.037$\,{\scriptsize(9)} & $0.686\pm0.021$\,{\scriptsize(10)} & $0.700\pm0.013$\,{\scriptsize(10)} \\
+   &  & $\Delta T_{\mathrm{OR}}$ & $0.426\pm0.223$\,{\scriptsize(10)} & $0.331\pm0.192$\,{\scriptsize(9)} & $0.498\pm0.198$\,{\scriptsize(10)} & $0.457\pm0.135$\,{\scriptsize(10)} \\
+   & Oracle & $\rho$ & $0.748\pm0.125$\,{\scriptsize(10)} & $0.639\pm0.142$\,{\scriptsize(10)} & $0.839\pm0.067$\,{\scriptsize(10)} & $0.771\pm0.054$\,{\scriptsize(10)} \\
+   &  & $\sigma_H$ & $0.753\pm0.017$\,{\scriptsize(10)} & $0.792\pm0.021$\,{\scriptsize(10)} & $0.745\pm0.010$\,{\scriptsize(10)} & $0.746\pm0.008$\,{\scriptsize(10)} \\
+\bottomrule
+\end{tabular}
+\end{table*}

@@ -4,7 +4,8 @@
 The oracle is a reference for plan quality, so its time is discounted entirely, not
 only the OR-Tools solve: for each logged solve (KB `oracle solveTime`, time t_s) the
 re-plan freezes the fleet from the oracle's PAUSE to the survivors (the first PAUSE in
-[t_s - WINDOW, t_s]) until every drone has its new route (the latest of each drone's first EXECUTE in
+[t_s - WINDOW, t_s]; if there is none, because the oracle stalled for longer before solving,
+the last PAUSE burst between the previous re-plan's resume, or the run start, and t_s) until every drone has its new route (the latest of each drone's first EXECUTE in
 (t_s, t_s + WINDOW]).  paired_metrics.py shifts the oracle's coverage curve and
 makespan by these intervals (falling back to the solve time alone where a run has no
 row here).
@@ -38,8 +39,16 @@ def freezes(run_dir: Path, rec: dict) -> list:
     acts = {ns: sorted((t - t0, a) for t, a in r.mission_update_actions)
             for ns, r in records.items()}
     rows = []
-    for ts, d in solves:
+    prev_resume = float('-inf')
+    for ts, d in sorted(solves):
         pauses = [t for seq in acts.values() for t, a in seq if a == _PAUSE and ts - WINDOW <= t <= ts]
+        if not pauses:
+            # S2 N=4 r5, N=5 r5/r8: the oracle paused the fleet ~50 s before its solve
+            pauses = [t for seq in acts.values() for t, a in seq
+                      if a == _PAUSE and prev_resume < t <= ts]
+            # keep only the oracle's own PAUSE burst (the last one before the solve), not
+            # e.g. the initial auction's PAUSE at mission start
+            pauses = [t for t in pauses if t >= max(pauses) - 2.0] if pauses else []
         # each drone's first EXECUTE after the solve (its new route); later ones, e.g. an
         # S4 panel re-auction, are not part of this re-plan
         firsts = [next((t for t, a in seq if a == _EXECUTE and ts < t <= ts + WINDOW), None)
@@ -47,6 +56,7 @@ def freezes(run_dir: Path, rec: dict) -> list:
         firsts = [t for t in firsts if t is not None]
         t_f = min(pauses) if pauses else ts - d
         t_r = max(firsts) if firsts else ts
+        prev_resume = t_r
         rows.append({'run': rec['run'], 't_solve': ts, 'solve_s': d, 't_freeze': round(t_f, 3),
                      't_resume': round(t_r, 3), 'freeze_s': round(t_r - t_f, 3)})
     return rows
